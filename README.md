@@ -82,3 +82,7 @@ open /Applications/Insomania.app
 - **Plug in the charger** for long nights.
 - Locking and unlock detection use **undocumented macOS features**, so a future update could break them.
 - The app is signed only for the Mac that builds it.
+
+## 📜 License
+
+[MIT](LICENSE). Adopt the cat, teach it tricks, share it.
