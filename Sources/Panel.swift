@@ -1,0 +1,181 @@
+import ServiceManagement
+import SwiftUI
+
+// Standard macOS controls shown as icons. Each one's name appears at the bottom while the pointer is over it.
+
+/// A bright cat's-eye amber, used instead of the system accent colour.
+let amber = Color(red: 1.0, green: 0.72, blue: 0.11)
+
+/// On: solid amber with a dark symbol. Off: dim, with a faded, struck-through symbol.
+struct LitToggle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let on = configuration.isOn
+        Button { configuration.isOn.toggle() } label: {
+            configuration.label
+                .foregroundStyle(on ? Color.black.opacity(0.85) : Color.secondary)
+                .frame(maxWidth: .infinity).frame(height: 34)
+                .background(on ? amber : Color.primary.opacity(0.07), in: Capsule())
+                .overlay {
+                    if !on { Rectangle().fill(Color.secondary).frame(width: 1.5, height: 24).rotationEffect(.degrees(45)) }
+                }
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .opacity(isEnabled ? 1 : 0.5)
+    }
+}
+
+/// The name of the control under the pointer.
+@MainActor @Observable
+final class Hint {
+    var text: String?
+}
+
+extension View {
+    func named(_ name: String, in hint: Hint) -> some View {
+        help(name).accessibilityLabel(name).onHover { inside in
+            if inside { hint.text = name } else if hint.text == name { hint.text = nil }
+        }
+    }
+}
+
+/// An icon and its current value; clicking it lists the other values.
+struct ValueMenu: View {
+    let name: String
+    let symbol: String
+    @Binding var value: Int
+    let choices: [Int]
+    let label: (Int) -> String
+    let hint: Hint
+
+    var body: some View {
+        Menu {
+            Picker(name, selection: $value) {
+                ForEach(choices, id: \.self) { Text(label($0)).tag($0) }
+            }
+            .pickerStyle(.inline)
+        } label: {
+            Label(label(value), systemImage: symbol).labelStyle(.titleAndIcon).monospacedDigit()
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(maxWidth: .infinity)
+        .named("\(name): \(label(value))", in: hint)
+    }
+}
+
+/// An on/off button.
+struct IconToggle: View {
+    let name: String
+    let symbol: String
+    @Binding var isOn: Bool
+    let hint: Hint
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .medium))
+        }
+        .toggleStyle(LitToggle())
+        .frame(maxWidth: .infinity)
+        .named("\(name): \(isOn ? "on" : "off")", in: hint)
+    }
+}
+
+/// Whether macOS opens the app at login.
+@MainActor @Observable
+final class LoginItem {
+    private(set) var isOn = SMAppService.mainApp.status == .enabled
+
+    func toggle() {
+        do { if isOn { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } }
+        catch { NSLog("Insomania login item: \(error.localizedDescription)") }
+        isOn = SMAppService.mainApp.status == .enabled
+    }
+}
+
+struct Panel: View {
+    @Bindable var session: Session
+    var close: () -> Void = {}
+    let login: LoginItem
+    var hint = Hint()
+
+    private var active: Bool { session.phase != .idle }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            VStack(spacing: 0) {
+                Text(bigClock).font(.system(size: 30, weight: .medium).monospacedDigit())
+                    .foregroundStyle(active ? .primary : .secondary)
+                if let message = session.message {
+                    Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+
+            HStack(spacing: 4) {
+                ValueMenu(name: "Start after", symbol: "timer", value: $session.options.delay,
+                          choices: [0, 5, 10, 30, 60, 300], label: Self.delayName, hint: hint)
+                ValueMenu(name: "Run for", symbol: "hourglass", value: $session.options.duration,
+                          choices: [30, 60, 120, 240, 360, 480, 600, 720, 1440, 0], label: Self.durationName, hint: hint)
+                ValueMenu(name: "Battery limit", symbol: "battery.25percent", value: $session.options.batteryFloor,
+                          choices: [0, 10, 20, 30, 50], label: { $0 == 0 ? "Off" : "\($0)%" }, hint: hint)
+            }
+            .disabled(active)
+
+            HStack(spacing: 4) {
+                IconToggle(name: "Lock the Mac", symbol: "lock.fill", isOn: $session.options.lock, hint: hint)
+                IconToggle(name: "Display off", symbol: "display", isOn: $session.options.displayOff, hint: hint)
+                IconToggle(name: "Stop on unlock", symbol: "lock.open.fill", isOn: $session.options.stopOnUnlock, hint: hint)
+                IconToggle(name: "Sleep when done", symbol: "powersleep", isOn: $session.options.sleepWhenDone, hint: hint)
+            }
+            .disabled(active)
+
+            Button { if active { session.stop() } else { session.start(); if session.phase != .idle { close() } } } label: {
+                Image(systemName: active ? "stop.fill" : "play.fill")
+                    .foregroundStyle(active ? Color.white : Color.black.opacity(0.85))
+                    .frame(maxWidth: .infinity).frame(height: 36)
+                    .background(active ? Color.red : amber, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut(.defaultAction)
+            .named(active ? "Stop" : "Start", in: hint)
+
+            HStack {
+                Button { login.toggle() } label: {
+                    Image(systemName: login.isOn ? "arrow.up.circle.fill" : "arrow.up.circle")
+                        .foregroundStyle(login.isOn ? amber : Color.secondary)
+                }
+                .named("Open at login: \(login.isOn ? "on" : "off")", in: hint)
+                Spacer()
+                Text(hint.text ?? "").font(.system(size: 11)).lineLimit(1)
+                Spacer()
+                Button { session.stop(); NSApp.terminate(nil) } label: { Image(systemName: "power") }
+                    .named("Quit Insomania", in: hint)
+            }
+            .buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(.secondary)
+        }
+        .tint(amber)
+        .padding(14)
+        .frame(width: 260)
+        .focusEffectDisabled()
+    }
+
+    private var bigClock: String {
+        switch session.phase {
+        case .idle: session.options.duration == 0 ? "∞" : Self.clock(session.options.duration * 60)
+        case .starting: "\(session.countdown)"
+        case .running: session.remaining.map(Self.clock) ?? "∞"
+        }
+    }
+
+    static func clock(_ seconds: Int) -> String {
+        String(format: "%02d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
+    static func delayName(_ s: Int) -> String { s == 0 ? "Now" : s < 60 ? "\(s)s" : "\(s / 60)m" }
+    static func durationName(_ m: Int) -> String { m == 0 ? "∞" : m < 60 ? "\(m)m" : "\(m / 60)h" }
+}

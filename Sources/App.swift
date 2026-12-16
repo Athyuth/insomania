@@ -1,0 +1,78 @@
+import AppKit
+import SwiftUI
+
+/// The menu bar item and its popover.
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private let session = Session(system: MacSystem())
+    private var item: NSStatusItem!
+    private let popover = NSPopover()
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.button?.target = self
+        item.button?.action = #selector(toggle)
+        popover.behavior = .transient
+        popover.delegate = self
+        // Delivered immediately: a menu bar app is rarely the active one, and macOS would otherwise hold it back.
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(screenUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"),
+            object: nil, suspensionBehavior: .deliverImmediately)
+        follow()
+    }
+
+    @objc private func screenUnlocked() { session.unlocked() }
+
+    func applicationWillTerminate(_ notification: Notification) { session.stop() }
+
+    /// Opening the app again from Finder or Spotlight shows the panel.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        show()
+        return false
+    }
+
+    @objc private func toggle() {
+        if popover.isShown { popover.performClose(nil) } else { show() }
+    }
+
+    private func show() {
+        guard let button = item.button else { return }
+        let panel = Panel(session: session, close: { [weak self] in self?.popover.performClose(nil) }, login: LoginItem())
+        let content = NSHostingController(rootView: panel)
+        content.sizingOptions = .preferredContentSize
+        content.view.layoutSubtreeIfNeeded()
+        popover.contentSize = content.view.fittingSize
+        popover.contentViewController = content
+        NSApp.activate()
+        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        content.view.window?.makeKey()
+    }
+
+    func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
+
+    /// Redraws the icon whenever the state it reads changes.
+    private func follow() {
+        withObservationTracking {
+            guard let button = item.button else { return }
+            let active = session.phase != .idle
+            button.image = CatIcon.menuBar(active: active)
+            let title = session.remaining.map { String(format: " %d:%02d", $0 / 3600, ($0 + 59) / 60 % 60) } ?? ""
+            button.title = active ? title : ""
+            button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
+            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.follow() }
+        }
+    }
+}
+
+@main
+enum Main {
+    @MainActor static func main() {
+        let app = NSApplication.shared
+        let delegate = AppDelegate()
+        app.delegate = delegate
+        app.setActivationPolicy(.accessory)
+        app.run()
+    }
+}
