@@ -45,7 +45,7 @@ No paragraphs, just icons. Hover over one and the cat tells you what it is.
 | 🌜 | **Sleep when done**: lights out when the timer ends |
 | ▶️ | Release the cat |
 
-The panel uses native macOS Liquid Glass. Amber means **on**. A slash means **off**.
+The panel uses native macOS Liquid Glass. Mint means **on**. Violet starts a session and coral stops it. A slash means **off**.
 
 ## 😺 Read the cat
 

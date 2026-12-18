@@ -3,8 +3,16 @@ import SwiftUI
 
 // Standard macOS controls shown as icons. Each one's name appears at the bottom while the pointer is over it.
 
-/// A bright cat's-eye amber, used instead of the system accent colour.
-let amber = Color(red: 1.0, green: 0.72, blue: 0.11)
+private enum Aurora {
+    static let mint = Color(red: 0.10, green: 0.92, blue: 0.73)
+    static let violet = Color(red: 0.58, green: 0.33, blue: 1)
+    static let coral = Color(red: 1, green: 0.29, blue: 0.38)
+    static let midnight = Color(red: 0.04, green: 0.05, blue: 0.19)
+
+    static func accent(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? Color(red: 0.55, green: 1, blue: 0.88) : Color(red: 0, green: 0.29, blue: 0.26)
+    }
+}
 
 /// A subtle highlight keeps the capsule edge visible on both light and dark desktops.
 private struct GlassCapsule: ViewModifier {
@@ -39,9 +47,9 @@ struct LitToggle: ToggleStyle {
         let on = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
             configuration.label
-                .foregroundStyle(on ? (scheme == .dark ? Color(red: 1, green: 0.83, blue: 0.34) : Color(red: 0.42, green: 0.21, blue: 0.01)) : Color.secondary)
+                .foregroundStyle(on ? Aurora.accent(scheme) : Color.secondary)
                 .frame(maxWidth: .infinity).frame(height: 36)
-                .modifier(GlassCapsule(tint: on ? amber : nil))
+                .modifier(GlassCapsule(tint: on ? Aurora.mint : nil))
                 .overlay {
                     if !on { Rectangle().fill(Color.secondary).frame(width: 1.5, height: 24).rotationEffect(.degrees(45)) }
                 }
@@ -219,8 +227,13 @@ struct Panel: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(scheme == .dark ? .white : .black.opacity(0.82))
                     .frame(maxWidth: .infinity).frame(height: 40)
-                    .modifier(GlassCapsule(tint: active ? .red : amber))
-                    .background(Capsule().fill((active ? Color.red : amber).opacity(0.28)))
+                    .modifier(GlassCapsule(tint: active ? Aurora.coral : Aurora.violet))
+                    .background {
+                        Capsule().fill(LinearGradient(
+                            colors: active ? [Color.pink, Aurora.coral] : [Color.indigo, Aurora.violet],
+                            startPoint: .leading, endPoint: .trailing
+                        ).opacity(0.48))
+                    }
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -234,7 +247,7 @@ struct Panel: View {
             HStack {
                 Button { login.toggle() } label: {
                     Image(systemName: login.isOn ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundStyle(login.isOn ? amber : Color.secondary)
+                        .foregroundStyle(login.isOn ? Aurora.accent(scheme) : Color.secondary)
                 }
                 .named("Open at login: \(login.isOn ? "on" : "off")", in: hint, id: "login")
                 Spacer()
@@ -245,14 +258,14 @@ struct Panel: View {
             }
             .buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(.secondary)
         }
-        .tint(amber)
+        .tint(Aurora.accent(scheme))
         .padding(14)
         .frame(width: 284)
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(LinearGradient(colors: [.white.opacity(0.13), .clear, .primary.opacity(0.03)],
+                .fill(LinearGradient(colors: [Aurora.mint.opacity(0.12), .clear, Aurora.violet.opacity(0.17)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .glassEffect(.regular.tint(scheme == .dark ? .black.opacity(0.24) : .white.opacity(0.10)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .glassEffect(.regular.tint(scheme == .dark ? Aurora.midnight.opacity(0.42) : .white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06), .white.opacity(0.25)],

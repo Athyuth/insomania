@@ -45,17 +45,17 @@ import ScreenCaptureKit
 }
 
 @MainActor func renderPanel() async throws {
-    let background = LinearGradient(colors: [Color(red: 0.10, green: 0.27, blue: 0.56),
-        Color(red: 0.26, green: 0.18, blue: 0.54), Color(red: 0.75, green: 0.28, blue: 0.46)],
+    let background = LinearGradient(colors: [Color(red: 0.03, green: 0.20, blue: 0.30),
+        Color(red: 0.08, green: 0.09, blue: 0.27), Color(red: 0.31, green: 0.14, blue: 0.52)],
         startPoint: .topLeading, endPoint: .bottomTrailing)
     let root = HStack(spacing: 26) { preview(false); preview(true) }
         .padding(32)
         .background {
             ZStack {
                 background
-                Ellipse().fill(LinearGradient(colors: [.cyan, .blue, .indigo], startPoint: .top, endPoint: .bottom))
+                Ellipse().fill(LinearGradient(colors: [.mint, .teal, .indigo], startPoint: .top, endPoint: .bottom))
                     .frame(width: 680, height: 340).rotationEffect(.degrees(-36)).offset(x: -205, y: -112)
-                Ellipse().fill(LinearGradient(colors: [Color(red: 0.99, green: 0.47, blue: 0.32), .pink, .purple], startPoint: .top, endPoint: .bottom))
+                Ellipse().fill(LinearGradient(colors: [Color(red: 0.62, green: 0.34, blue: 1), .indigo, .purple], startPoint: .top, endPoint: .bottom))
                     .frame(width: 690, height: 310).rotationEffect(.degrees(-28)).offset(x: 182, y: 198)
             }
         }
