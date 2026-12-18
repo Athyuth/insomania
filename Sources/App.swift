@@ -68,10 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func toggle() {
         if detached?.isVisible == true { dismiss(); return }
-        if popover.isShown { dismiss() } else { show(fromButton: true) }
+        if popover.isShown { dismiss() } else { show(fromButton: true, event: NSApp.currentEvent?.type) }
     }
 
-    private func show(fromButton: Bool = false) {
+    private func show(fromButton: Bool = false, event: NSEvent.EventType? = nil) {
         if let detached, detached.isVisible { detached.makeKeyAndOrderFront(nil); return }
         guard !popover.isShown else { return }
         guard let button = item.button else { return }
@@ -97,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentSize = content.view.fittingSize
         popover.contentViewController = content
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        content.view.window?.makeKey()
+        if let window = content.view.window { PanelFocus.open(window, event: event) }
     }
 
     func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }

@@ -46,6 +46,25 @@ struct PanelTests {
             settle()
         }
         settle()
+        let popover = NSPopover()
+        let host = NSHostingController(rootView: view.rootView)
+        popover.contentViewController = host
+        popover.contentSize = view.fittingSize
+        popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
+        guard let panel = host.view.window else { exit(1) }
+        PanelFocus.open(panel, event: .leftMouseUp)
+        settle()
+        check(panel.firstResponder === panel, "mouse opening leaves controls unfocused")
+        panel.selectNextKeyView(nil)
+        settle()
+        let first = panel.firstResponder
+        check(first != nil && first !== panel, "Tab enters panel controls after mouse opening")
+        PanelFocus.open(panel, event: .keyDown)
+        check(panel.firstResponder === first, "keyboard opening preserves focus")
+        PanelFocus.open(panel, event: nil)
+        check(panel.firstResponder === first, "accessibility activation preserves focus")
+        popover.close()
+        settle()
         for label in ["Start after: 5s", "Run for: 10h", "Battery limit: 20%"] {
             check(control(label).map { field($0, "accessibilityRole") == "AXMenuButton" } == true, label)
         }

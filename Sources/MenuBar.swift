@@ -37,3 +37,17 @@ enum MenuBar {
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
     }
 }
+
+@MainActor
+enum PanelFocus {
+    static func open(_ window: NSWindow, event: NSEvent.EventType?) {
+        window.makeKey()
+        switch event {
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            // Start at the window so Tab enters the normal key-view loop.
+            window.makeFirstResponder(nil)
+        default:
+            break
+        }
+    }
+}
