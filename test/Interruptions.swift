@@ -279,6 +279,10 @@ func checkInterruptions(_ check: (Bool, String) -> Void) {
 
 @MainActor
 func checkPowerProcesses(_ check: (Bool, String) -> Void) {
+    var cleanup: Bool?
+    Task { @MainActor in
+        cleanup = await PowerCommand.waitForExit(maxWait: .milliseconds(60), running: { true })
+    }
     var outcomes: [Bool] = []
     let sleeper = MacSystem.runPowerCommand(URL(fileURLWithPath: "/bin/sleep"), ["5"]) { outcomes.append($0) }
     sleeper.cancel()
@@ -288,6 +292,7 @@ func checkPowerProcesses(_ check: (Bool, String) -> Void) {
     while (sleeper.isRunning || stubborn.isRunning || outcomes.isEmpty) && ContinuousClock.now < limit {
         RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02))
     }
+    check(cleanup == false, "unresponsive child cannot block cleanup indefinitely")
     check(!sleeper.isRunning, "cancelled process actually exits")
     check(!stubborn.isRunning && outcomes == [false], "timeout confirms child exit and reports failure once")
 }

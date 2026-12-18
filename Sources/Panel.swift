@@ -3,17 +3,6 @@ import SwiftUI
 
 // Standard macOS controls shown as icons. Each one's name appears at the bottom while the pointer is over it.
 
-private enum Aurora {
-    static let mint = Color(red: 0.10, green: 0.92, blue: 0.73)
-    static let violet = Color(red: 0.58, green: 0.33, blue: 1)
-    static let coral = Color(red: 1, green: 0.29, blue: 0.38)
-    static let midnight = Color(red: 0.04, green: 0.05, blue: 0.19)
-
-    static func accent(_ scheme: ColorScheme) -> Color {
-        scheme == .dark ? Color(red: 0.55, green: 1, blue: 0.88) : Color(red: 0, green: 0.29, blue: 0.26)
-    }
-}
-
 /// A subtle highlight keeps the capsule edge visible on both light and dark desktops.
 private struct GlassCapsule: ViewModifier {
     let tint: Color?
@@ -40,6 +29,7 @@ private struct GlassCapsule: ViewModifier {
 }
 
 struct LitToggle: ToggleStyle {
+    @Environment(\.aurora) private var palette
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.colorScheme) private var scheme
 
@@ -47,9 +37,9 @@ struct LitToggle: ToggleStyle {
         let on = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
             configuration.label
-                .foregroundStyle(on ? Aurora.accent(scheme) : Color.secondary)
+                .foregroundStyle(on ? palette.accent(scheme) : Color.secondary)
                 .frame(maxWidth: .infinity).frame(height: 36)
-                .modifier(GlassCapsule(tint: on ? Aurora.mint : nil))
+                .modifier(GlassCapsule(tint: on ? palette.toggle : nil))
                 .overlay {
                     if !on { Rectangle().fill(Color.secondary).frame(width: 1.5, height: 24).rotationEffect(.degrees(45)) }
                 }
@@ -174,6 +164,8 @@ final class LoginItem {
 }
 
 struct Panel: View {
+    @Environment(\.aurora) private var palette
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Bindable var session: Session
     var close: () -> Void = {}
     let login: LoginItem
@@ -193,6 +185,10 @@ struct Panel: View {
                         Button { session.acknowledgeWarning() } label: { Image(systemName: "xmark.circle") }
                             .buttonStyle(.plain).accessibilityLabel("Dismiss warning")
                     }
+                }
+                if session.canRetryManualLock {
+                    Button("Retry with manual lock") { session.retryManualLock() }
+                        .buttonStyle(.glass).controlSize(.small)
                 }
                 if let message = session.message, !session.warnings.contains(message) {
                     Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
@@ -227,10 +223,10 @@ struct Panel: View {
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(scheme == .dark ? .white : .black.opacity(0.82))
                     .frame(maxWidth: .infinity).frame(height: 40)
-                    .modifier(GlassCapsule(tint: active ? Aurora.coral : Aurora.violet))
+                    .modifier(GlassCapsule(tint: active ? palette.coral : palette.start))
                     .background {
                         Capsule().fill(LinearGradient(
-                            colors: active ? [Color.pink, Aurora.coral] : [Color.indigo, Aurora.violet],
+                            colors: active ? [Color.pink, palette.coral] : [palette.startEdge, palette.start],
                             startPoint: .leading, endPoint: .trailing
                         ).opacity(0.48))
                     }
@@ -247,7 +243,7 @@ struct Panel: View {
             HStack {
                 Button { login.toggle() } label: {
                     Image(systemName: login.isOn ? "arrow.up.circle.fill" : "arrow.up.circle")
-                        .foregroundStyle(login.isOn ? Aurora.accent(scheme) : Color.secondary)
+                        .foregroundStyle(login.isOn ? palette.accent(scheme) : Color.secondary)
                 }
                 .named("Open at login: \(login.isOn ? "on" : "off")", in: hint, id: "login")
                 Spacer()
@@ -258,21 +254,24 @@ struct Panel: View {
             }
             .buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(.secondary)
         }
-        .tint(Aurora.accent(scheme))
+        .tint(palette.accent(scheme))
         .padding(14)
         .frame(width: 284)
         .background {
             RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(LinearGradient(colors: [Aurora.mint.opacity(0.12), .clear, Aurora.violet.opacity(0.17)],
+                .fill(LinearGradient(colors: [palette.toggle.opacity(0.12), .clear, palette.start.opacity(0.17)],
                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .glassEffect(.regular.tint(scheme == .dark ? Aurora.midnight.opacity(0.42) : .white.opacity(0.18)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .background {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .fill((scheme == .dark ? palette.midnight : .white).opacity(reduceTransparency ? 1 : 0.18))
+                }
+                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 26, style: .continuous)
                         .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06), .white.opacity(0.25)],
                                                      startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
                 }
         }
-        .focusEffectDisabled()
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
         }

@@ -2,27 +2,6 @@ import Foundation
 import IOKit.ps
 import ServiceManagement
 
-@MainActor final class Fake: System {
-    var log: [String] = []; var lockWorks = true; var power = BatteryReading.level(80, onBattery: false)
-    var acceptsAssertion = true
-    func keepAwake() -> Bool { log.append("awake"); return acceptsAssertion }
-    var releaseWorks = true
-    var cancelled = 0
-    var commandRunning = false
-    var onLock: (() -> Void)?
-    func allowSleep() -> Bool { log.append("release"); return releaseWorks }
-    func cancelPowerCommand() { cancelled += 1 }
-    func lockScreen() -> Bool { log.append("lock"); onLock?(); return lockWorks }
-    var screenLocked: Bool? = true
-    var powerSuccess = true
-    var batteryReads = 0
-    func perform(_ action: PowerAction, completion: @escaping PowerCompletion) {
-        log.append(action == .sleep ? "sleep" : "displayOff")
-        completion(powerSuccess)
-    }
-    func battery() -> BatteryReading { batteryReads += 1; return power }
-}
-
 @MainActor func run() {
     var failed = 0
     func check(_ ok: Bool, _ name: String) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
@@ -32,6 +11,7 @@ import ServiceManagement
         check(checkSettingsMatrix(), "all panel settings preserve session behavior")
         checkPowerProcesses(check)
         checkInterruptions(check)
+        checkBoundaries(check)
     }
     for (seconds, expected) in [(3600, "1:00"), (3599, "1:00"), (3540, "0:59"), (7199, "2:00"), (1, "0:01")] {
         check(Session.menuBarTime(seconds) == " " + expected, "menu bar rounds \(seconds)s to \(expected)")

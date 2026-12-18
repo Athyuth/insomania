@@ -7,15 +7,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let session = Session(system: MacSystem())
     private var item: NSStatusItem!
     private let popover = NSPopover()
+    private var detached: NSPanel?
+    private var compact = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item = MenuBar.makeItem()
         item.button?.target = self
         item.button?.action = #selector(toggle)
+        NotificationCenter.default.addObserver(self, selector: #selector(checkSpace(_:)),
+            name: NSWindow.didChangeOcclusionStateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(checkSpace(_:)),
+            name: NSWindow.didMoveNotification, object: nil)
         popover.behavior = .transient
         popover.delegate = self
         session.onWarning = { [weak self] in
-            guard let self, self.session.canPresentWarning, !self.popover.isShown else { return }
+            guard let self, self.session.canPresentWarning, !self.popover.isShown, self.detached?.isVisible != true else { return }
             self.show()
         }
         // Delivered immediately: a menu bar app is rarely the active one, and macOS would otherwise hold it back.
@@ -42,19 +48,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return false
     }
 
-    @objc private func toggle() {
-        if popover.isShown { popover.performClose(nil) } else { show() }
+    @objc private func checkSpace(_ note: Notification) {
+        guard let window = note.object as? NSWindow, window === item.button?.window else { return }
+        compactIfNeeded()
     }
 
-    private func show() {
+    private func compactIfNeeded() {
+        guard !compact, let button = item.button, !button.title.isEmpty,
+              !MenuBar.canAnchor(button) else { return }
+        // Stay compact through this session to avoid oscillating as the item resizes.
+        compact = true
+        MenuBar.render(session.menu, on: button, compact: true)
+    }
+
+    private func dismiss() {
+        detached?.orderOut(nil)
+        popover.performClose(nil)
+    }
+
+    @objc private func toggle() {
+        if detached?.isVisible == true { dismiss(); return }
+        if popover.isShown { dismiss() } else { show(fromButton: true) }
+    }
+
+    private func show(fromButton: Bool = false) {
+        if let detached, detached.isVisible { detached.makeKeyAndOrderFront(nil); return }
+        guard !popover.isShown else { return }
         guard let button = item.button else { return }
-        let panel = Panel(session: session, close: { [weak self] in self?.popover.performClose(nil) }, login: LoginItem())
-        let content = NSHostingController(rootView: panel)
+        let panel = Panel(session: session, close: { [weak self] in self?.dismiss() }, login: LoginItem())
+        let screen = button.window?.screen ?? NSScreen.main
+        let wallpaper = screen.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
+        let content = NSHostingController(rootView: WallpaperPanel(panel: panel, wallpaper: wallpaper))
         content.sizingOptions = .preferredContentSize
         content.view.layoutSubtreeIfNeeded()
+        NSApp.activate()
+        // Spotlight and Finder must still work if macOS has hidden the status item.
+        if !fromButton && !MenuBar.canAnchor(button) {
+            let window = NSPanel(contentRect: NSRect(origin: .zero, size: content.view.fittingSize),
+                styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            window.title = "Insomania"
+            window.isReleasedWhenClosed = false
+            window.contentViewController = content
+            window.center()
+            detached = window
+            window.makeKeyAndOrderFront(nil)
+            return
+        }
         popover.contentSize = content.view.fittingSize
         popover.contentViewController = content
-        NSApp.activate()
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         content.view.window?.makeKey()
     }
@@ -66,10 +107,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         withObservationTracking {
             guard let button = item.button else { return }
             let menu = session.menu
-            button.image = CatIcon.menuBar(active: menu.active)
-            button.title = menu.title
-            button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
-            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            if !menu.active { compact = false }
+            MenuBar.render(menu, on: button, compact: compact)
+            if !button.title.isEmpty {
+                Task { @MainActor [weak self] in self?.compactIfNeeded() }
+            }
         } onChange: { [weak self] in
             Task { @MainActor in self?.follow() }
         }

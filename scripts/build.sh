@@ -11,8 +11,26 @@ CACHE="${tmp%/}/local.insomania-$key"
 mkdir -p "$CACHE"
 WORK=$(mktemp -d "$CACHE/work.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-VERSION=1.2.0
+VERSION=1.2.1
+BUILD_ID=$(uuidgen)
+# Two parallel builds can start within one second. Allocate the numeric build
+# under a short lock, separately from the longer publication step.
+mkdir -p .build
+attempts=0
+until /usr/bin/shlock -p "$$" -f .build/number.lock; do
+    attempts=$((attempts + 1))
+    [ "$attempts" -lt 100 ] || exit 1
+    sleep 0.1
+done
+trap 'rm -f .build/number.lock; rm -rf "$WORK"' EXIT
 BUILD=$(date -u +%s)
+previous=$(cat .build/last-build 2>/dev/null || echo 0)
+case "$previous" in ''|*[!0-9]*) previous=0 ;; esac
+if [ "$previous" -ge "$BUILD" ]; then BUILD=$((previous + 1)); fi
+echo "$BUILD" > .build/last-build.tmp
+mv .build/last-build.tmp .build/last-build
+rm -f .build/number.lock
+trap 'rm -rf "$WORK"' EXIT
 SOURCE=$(shasum -a 256 Sources/*.swift scripts/build.sh scripts/make-icon.swift scripts/publish.swift | shasum -a 256 | cut -c1-12)
 APP="$WORK/Insomania.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
@@ -29,6 +47,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$BUILD</string>
+  <key>InsomaniaBuildID</key><string>$BUILD_ID</string>
   <key>InsomaniaSource</key><string>$SOURCE</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
@@ -57,4 +76,4 @@ generation="$CACHE/release.${WORK##*.}"
 mv "$WORK" "$generation"
 swift scripts/publish.swift "$generation"
 codesign --verify --strict .build/Insomania.app
-echo "Built .build/Insomania.app $VERSION ($BUILD, $SOURCE)"
+echo "Built .build/Insomania.app $VERSION ($BUILD, $SOURCE, $BUILD_ID)"

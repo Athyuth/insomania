@@ -45,13 +45,15 @@ No paragraphs, just icons. Hover over one and the cat tells you what it is.
 | 🌜 | **Sleep when done**: lights out when the timer ends |
 | ▶️ | Release the cat |
 
-The panel uses native macOS Liquid Glass. Mint means **on**. Violet starts a session and coral stops it. A slash means **off**.
+The panel uses native macOS Liquid Glass. Aurora Glass picks its accents from a small local thumbnail of the display’s wallpaper each time you open the panel. Neutral or unavailable images use the original mint and violet. Stop stays coral. A slash means **off**.
 
 ## 😺 Read the cat
 
 <img src="docs/menubar.png" width="260" alt="Outlined cat and filled cat menu bar icons">
 
 **Outline** = dozing, nothing is held. **Filled** = on duty, with the time left beside it.
+
+Insomania requests a spot near the clock. Command-drag the cat to save your preferred spot. If space runs short, the timer can collapse into the cat’s tooltip for the rest of the session. If macOS hides the cat entirely, reopen Insomania from Spotlight or Finder.
 
 ## 🛠️ Get your own cat
 
@@ -65,7 +67,7 @@ ditto .build/Insomania.app /Applications/Insomania.app
 open /Applications/Insomania.app
 ```
 
-Version 1.2.0 includes a UTC build timestamp and a source fingerprint in the app’s Info.plist. After verifying the signature, the build switches `.build/current` to the new generation. This links `.build/Insomania.app` to a signed bundle in your Mac’s temporary folder to avoid sync metadata. The `ditto` command above installs an independent copy that survives temporary file cleanup.
+Version 1.2.1 records a unique build ID, build number and source fingerprint in the app’s Info.plist. The build cache retains three signed generations. After verifying the signature, the build switches `.build/current` to the new generation. This links `.build/Insomania.app` to a signed bundle in your Mac’s temporary folder to avoid sync metadata. The `ditto` command above installs an independent copy that survives temporary file cleanup.
 
 ## 🔍 Under the fur
 
@@ -75,11 +77,14 @@ Version 1.2.0 includes a UTC build timestamp and a source fingerprint in the app
 
 ```bash
 ./scripts/test.sh          # session logic, with a pretend lock and display
+./scripts/test-ui.sh       # panel accessibility and menu bar behavior
 ./scripts/test-build.sh    # verify concurrent builds and failed publication
 ./scripts/screenshots.sh   # capture the app’s preview window and redraw the icons
 ```
 
 ## ⚠️ Cat warnings
+
+If automatic locking fails, choose **Retry with manual lock** and press Control-Command-Q within 30 seconds. Insomania waits for lock confirmation before turning off the display. Stop can cancel pending actions until macOS accepts a power command.
 
 - **Keep the lid open.** Closing it puts the Mac to sleep, cat or no cat.
 - **Plug in the charger** for long nights. With a battery limit enabled, Insomania checks the internal battery before starting. During a session it keeps the Mac awake through a brief reading failure and retries for up to three seconds. A confirmed low battery stops the session immediately. External UPS levels are ignored.
