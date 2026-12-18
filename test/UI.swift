@@ -65,9 +65,53 @@ struct PanelTests {
         check(panel.firstResponder === first, "accessibility activation preserves focus")
         popover.close()
         settle()
-        for label in ["Start after: 5s", "Run for: 10h", "Battery limit: 20%"] {
+        app.activate()
+        window.makeKeyAndOrderFront(nil)
+        settle()
+        final class MenuProbe: NSObject {
+            var opened = false
+            @MainActor @objc func tracked(_ notification: Notification) {
+                guard let menu = notification.object as? NSMenu else { return }
+                opened = true
+                DispatchQueue.main.async { menu.cancelTracking() }
+            }
+        }
+        let probe = MenuProbe()
+        NotificationCenter.default.addObserver(probe, selector: #selector(MenuProbe.tracked(_:)),
+                                              name: NSMenu.didBeginTrackingNotification, object: nil)
+        for label in ["Run for: 10h", "Start after: 5s", "Battery limit: 20%"] {
+            // Give each menu a fresh tracking context after cancelling its predecessor.
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: view.fittingSize),
+                                  styleMask: .titled, backing: .buffered, defer: false)
+            let target = NSHostingView(rootView: view.rootView)
+            window.contentView = target
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            defer { window.orderOut(nil) }
+            settle()
+            let node = (target.accessibilityChildren() as? [NSObject])?.first {
+                field($0, "accessibilityLabel") == label || field($0, "accessibilityTitle") == label
+            }
+            let frame = (node as AnyObject).accessibilityFrame?() ?? .zero
+            check(frame.width >= 79 && frame.height >= 29, "full capsule target for " + label)
+            // Click through AppKit near each edge, outside the icon and text.
+            for x in [frame.minX + 5, frame.maxX - 5] {
+                probe.opened = false
+                let point = window.convertPoint(fromScreen: NSPoint(x: x, y: frame.midY))
+                for type in [NSEvent.EventType.mouseMoved, .leftMouseUp, .leftMouseDown] {
+                    let click = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, eventNumber: Int(x * 2), clickCount: 1, pressure: 1)!
+                    if type == .leftMouseUp { app.postEvent(click, atStart: true) } else { window.sendEvent(click) }
+                }
+                RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+                check(probe.opened, "padding opens " + label)
+            }
             check(control(label).map { field($0, "accessibilityRole") == "AXMenuButton" } == true, label)
         }
+        NotificationCenter.default.removeObserver(probe)
+        window.makeKeyAndOrderFront(nil)
+        settle()
         check(control("Quit Insomania") != nil && control("Sleep when done: off") != nil, "icon-only buttons have labels")
         press("Open at login: off")
         check(login.isOn && control("Open at login: on") != nil, "login label changes without registering a real login item")

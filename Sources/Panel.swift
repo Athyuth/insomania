@@ -93,15 +93,16 @@ struct ValueMenu: View {
             }
             .pickerStyle(.inline)
         } label: {
+            // Size the menu label itself so its padding opens the picker too.
             Label(label(value), systemImage: symbol).labelStyle(.titleAndIcon).monospacedDigit()
+                .frame(maxWidth: .infinity).frame(height: 30)
+                .modifier(GlassCapsule(tint: nil))
+                .contentShape(Capsule())
         }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .font(.system(size: 12, weight: .medium))
-        .frame(maxWidth: .infinity).frame(height: 30)
-        .modifier(GlassCapsule(tint: nil))
-        .contentShape(Capsule())
         .named("\(name): \(label(value))", in: hint, id: name)
     }
 }
