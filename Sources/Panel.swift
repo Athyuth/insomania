@@ -88,12 +88,40 @@ struct IconToggle: View {
 /// Whether macOS opens the app at login.
 @MainActor @Observable
 final class LoginItem {
-    private(set) var isOn = SMAppService.mainApp.status == .enabled
+    private(set) var isOn: Bool
+    private(set) var message: String?
+    private let status: () -> SMAppService.Status
+    private let setEnabled: (Bool) throws -> Void
+
+    init(status: @escaping () -> SMAppService.Status = { SMAppService.mainApp.status },
+         setEnabled: @escaping (Bool) throws -> Void = { enabled in
+             if enabled { try SMAppService.mainApp.register() }
+             else { try SMAppService.mainApp.unregister() }
+         }) {
+        self.status = status
+        self.setEnabled = setEnabled
+        isOn = status() == .enabled
+        refresh()
+    }
+
+    private func refresh() {
+        let state = status()
+        isOn = state == .enabled
+        message = state == .requiresApproval ? "Allow Insomania in System Settings → General → Login Items." : nil
+    }
 
     func toggle() {
-        do { if isOn { try SMAppService.mainApp.unregister() } else { try SMAppService.mainApp.register() } }
-        catch { NSLog("Insomania login item: \(error.localizedDescription)") }
-        isOn = SMAppService.mainApp.status == .enabled
+        let requested = !isOn
+        do {
+            try setEnabled(requested)
+            refresh()
+            if isOn != requested && message == nil {
+                message = "Open at login didn’t change. Check Login Items in System Settings."
+            }
+        } catch {
+            refresh()
+            if message == nil { message = "Couldn’t change Open at login. \(error.localizedDescription)" }
+        }
     }
 }
 
@@ -134,7 +162,7 @@ struct Panel: View {
             }
             .disabled(active)
 
-            Button { if active { session.stop() } else { session.start(); if session.phase != .idle { close() } } } label: {
+            Button { if active { session.stop() } else { session.start(); if session.phase != .idle && session.message == nil { close() } } } label: {
                 Image(systemName: active ? "stop.fill" : "play.fill")
                     .foregroundStyle(active ? Color.white : Color.black.opacity(0.85))
                     .frame(maxWidth: .infinity).frame(height: 36)
@@ -145,6 +173,10 @@ struct Panel: View {
             .keyboardShortcut(.defaultAction)
             .named(active ? "Stop" : "Start", in: hint)
 
+            if let message = login.message {
+                Text(message).font(.caption).multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             HStack {
                 Button { login.toggle() } label: {
                     Image(systemName: login.isOn ? "arrow.up.circle.fill" : "arrow.up.circle")

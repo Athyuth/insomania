@@ -6,8 +6,8 @@ import SwiftUI
     func keepAwake() -> Bool { true }
     func allowSleep() {}
     func lockScreen() -> Bool { true }
-    func turnDisplayOff() {}
-    func sleepNow() {}
+    let screenLocked = true
+    func perform(_ action: PowerAction, completion: @escaping PowerCompletion) { completion(true) }
     func battery() -> (percent: Int, onBattery: Bool)? { nil }
 }
 
@@ -28,9 +28,9 @@ import SwiftUI
 @MainActor func panel(running: Bool) -> NSImage {
     let suite = "insomania.screenshots"
     UserDefaults().removePersistentDomain(forName: suite)
-    var time = Date(timeIntervalSince1970: 0)
+    var time = ContinuousClock.now
     let session = Session(system: Pretend(), defaults: UserDefaults(suiteName: suite)!, now: { time })
-    if running { session.start(); time += 5; session.tick(); time += 2538; session.tick() }
+    if running { session.start(); time += .seconds(5); session.tick(); time += .seconds(2538); session.tick() }
     let root = Panel(session: session, login: LoginItem())
         .background(Color(red: 0.12, green: 0.12, blue: 0.13), in: RoundedRectangle(cornerRadius: 18))
     let view = NSHostingView(rootView: root)

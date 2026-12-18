@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.action = #selector(toggle)
         popover.behavior = .transient
         popover.delegate = self
-        session.onLockFailure = { [weak self] in
+        session.onWarning = { [weak self] in
             guard let self, !self.popover.isShown else { return }
             self.show()
         }
