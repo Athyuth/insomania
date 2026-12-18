@@ -65,25 +65,27 @@ ditto .build/Insomania.app /Applications/Insomania.app
 open /Applications/Insomania.app
 ```
 
-The build links `.build/Insomania.app` to a signed bundle in your Mac’s temporary folder to avoid sync metadata. The `ditto` command above installs an independent copy that survives temporary file cleanup.
+Version 1.1.0 includes a UTC build timestamp and a source fingerprint in the app’s Info.plist. The build links `.build/Insomania.app` to a signed bundle in your Mac’s temporary folder to avoid sync metadata. The `ditto` command above installs an independent copy that survives temporary file cleanup.
 
 ## 🔍 Under the fur
 
-- Prevents idle system sleep with the IOKit assertion used by `caffeinate -i`. If the app quits or crashes, macOS drops them.
+- Prevents idle system sleep with the IOKit assertion used by `caffeinate -i`. If the app quits or crashes, macOS releases the request.
 - Turns the display off with `pmset displaysleepnow`.
 - No admin password, no `sudo`, no network, no tracking.
 
 ```bash
 ./scripts/test.sh          # session logic, with a pretend lock and display
-./scripts/test-build.sh    # verify a signed rebuild in a temporary folder
+./scripts/test-build.sh    # verify concurrent signed builds in a temporary folder
 ./scripts/screenshots.sh   # redraw the pictures above
 ```
 
 ## ⚠️ Cat warnings
 
 - **Keep the lid open.** Closing it puts the Mac to sleep, cat or no cat.
-- **Plug in the charger** for long nights. With a battery limit enabled, Insomania stops if it can no longer read the internal battery. External UPS levels are ignored.
+- **Plug in the charger** for long nights. With a battery limit enabled, Insomania checks the internal battery before starting. During a session it keeps the Mac awake through a brief reading failure and retries for up to three seconds. A confirmed low battery stops the session immediately. External UPS levels are ignored.
 - If the Mac sleeps during the countdown or lock check, Insomania cancels the pending start. Running sessions keep their original deadline. Insomania skips automatic sleep if the timer expires during sleep or within five seconds of waking.
+- If a warning appears while the screen is locked, it stays in the panel until you dismiss it or quit the app.
+- After a confirmed lock, a missing lock reading alone won’t end your job. With **Stop on unlock** enabled, Insomania skips automatic sleep if it can’t confirm that the screen is still locked at the deadline.
 - Locking and unlock detection use **undocumented macOS features**, so a future update could break them.
 - The app is signed only for the Mac that builds it.
 

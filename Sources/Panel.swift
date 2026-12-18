@@ -30,13 +30,26 @@ struct LitToggle: ToggleStyle {
 /// The name of the control under the pointer.
 @MainActor @Observable
 final class Hint {
-    var text: String?
+    private var hovered: String?
+    private(set) var text: String?
+
+    func hover(_ id: String, label: String, inside: Bool) {
+        if inside { hovered = id; text = label }
+        else if hovered == id { hovered = nil; text = nil }
+    }
+
+    func update(_ id: String, label: String) {
+        if hovered == id { text = label }
+    }
 }
 
 extension View {
-    func named(_ name: String, in hint: Hint) -> some View {
-        help(name).accessibilityLabel(name).onHover { inside in
-            if inside { hint.text = name } else if hint.text == name { hint.text = nil }
+    func named(_ name: String, in hint: Hint, id: String? = nil) -> some View {
+        let control = id ?? name
+        return help(name).accessibilityLabel(name).onHover { inside in
+            hint.hover(control, label: name, inside: inside)
+        }.onChange(of: name) { _, label in
+            hint.update(control, label: label)
         }
     }
 }
@@ -64,7 +77,7 @@ struct ValueMenu: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(maxWidth: .infinity)
-        .named("\(name): \(label(value))", in: hint)
+        .named("\(name): \(label(value))", in: hint, id: name)
     }
 }
 
@@ -81,7 +94,7 @@ struct IconToggle: View {
         }
         .toggleStyle(LitToggle())
         .frame(maxWidth: .infinity)
-        .named("\(name): \(isOn ? "on" : "off")", in: hint)
+        .named("\(name): \(isOn ? "on" : "off")", in: hint, id: name)
     }
 }
 
@@ -138,7 +151,14 @@ struct Panel: View {
             VStack(spacing: 0) {
                 Text(bigClock).font(.system(size: 30, weight: .medium).monospacedDigit())
                     .foregroundStyle(active ? .primary : .secondary)
-                if let message = session.message {
+                if let warning = session.warnings.first {
+                    HStack {
+                        Text(warning).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        Button { session.acknowledgeWarning() } label: { Image(systemName: "xmark.circle") }
+                            .buttonStyle(.plain).accessibilityLabel("Dismiss warning")
+                    }
+                }
+                if let message = session.message, !session.warnings.contains(message) {
                     Text(message).font(.system(size: 11)).foregroundStyle(.secondary)
                         .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
                 }
@@ -175,7 +195,7 @@ struct Panel: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.defaultAction)
-            .named(active ? "Stop" : "Start", in: hint)
+            .named(active ? "Stop" : "Start", in: hint, id: "session")
 
             if let message = login.message {
                 Text(message).font(.caption).multilineTextAlignment(.center)
@@ -186,7 +206,7 @@ struct Panel: View {
                     Image(systemName: login.isOn ? "arrow.up.circle.fill" : "arrow.up.circle")
                         .foregroundStyle(login.isOn ? amber : Color.secondary)
                 }
-                .named("Open at login: \(login.isOn ? "on" : "off")", in: hint)
+                .named("Open at login: \(login.isOn ? "on" : "off")", in: hint, id: "login")
                 Spacer()
                 Text(hint.text ?? "").font(.system(size: 11)).lineLimit(1)
                 Spacer()

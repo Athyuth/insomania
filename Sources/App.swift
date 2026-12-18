@@ -30,7 +30,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     @objc private func willSleep(_ note: Notification) { session.willSleep() }
     @objc private func didWake(_ note: Notification) { session.didWake() }
-    @objc private func screenUnlocked(_ note: Notification) { session.unlocked() }
+    @objc private func screenUnlocked(_ note: Notification) {
+        session.unlocked()
+        if !session.warnings.isEmpty && !popover.isShown { show() }
+    }
 
     func applicationWillTerminate(_ notification: Notification) { session.stop() }
 
@@ -63,10 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func follow() {
         withObservationTracking {
             guard let button = item.button else { return }
-            let active = session.phase != .idle
-            button.image = CatIcon.menuBar(active: active)
-            let title = session.remaining.map { Session.menuBarTime($0) } ?? ""
-            button.title = active ? title : ""
+            let menu = session.menu
+            button.image = CatIcon.menuBar(active: menu.active)
+            button.title = menu.title
             button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         } onChange: { [weak self] in

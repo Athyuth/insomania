@@ -6,9 +6,13 @@ import ServiceManagement
     var log: [String] = []; var lockWorks = true; var power = BatteryReading.level(80, onBattery: false)
     var acceptsAssertion = true
     func keepAwake() -> Bool { log.append("awake"); return acceptsAssertion }
-    func allowSleep() { log.append("release") }
-    func lockScreen() -> Bool { log.append("lock"); return lockWorks }
-    var screenLocked = true
+    var releaseWorks = true
+    var cancelled = 0
+    var onLock: (() -> Void)?
+    func allowSleep() -> Bool { log.append("release"); return releaseWorks }
+    func cancelPowerCommand() { cancelled += 1 }
+    func lockScreen() -> Bool { log.append("lock"); onLock?(); return lockWorks }
+    var screenLocked: Bool? = true
     var powerSuccess = true
     var batteryReads = 0
     func perform(_ action: PowerAction, completion: @escaping PowerCompletion) {
@@ -25,6 +29,8 @@ import ServiceManagement
         check(false, "intentional runner failure")
     } else {
         check(checkSettingsMatrix(), "all panel settings preserve session behavior")
+        checkPowerProcesses(check)
+        checkInterruptions(check)
     }
     for (seconds, expected) in [(3600, "1:00"), (3599, "1:00"), (3540, "0:59"), (7199, "2:00"), (1, "0:01")] {
         check(Session.menuBarTime(seconds) == " " + expected, "menu bar rounds \(seconds)s to \(expected)")
@@ -86,10 +92,10 @@ import ServiceManagement
     }
     (s, f, pass) = make { $0.delay = 5; $0.sleepWhenDone = true }
     s.start(); s.unlocked(); check(s.phase == .starting, "an unlock during the countdown is ignored")
-    pass(5); s.unlocked(); check(s.phase == .idle && f.log.last == "release" && !f.log.contains("sleep"), "unlocking stops it without sleeping the Mac")
+    pass(5); f.screenLocked = false; s.unlocked(); check(s.phase == .idle && f.log.last == "release" && !f.log.contains("sleep"), "unlocking stops it without sleeping the Mac")
     pass(10); check(!f.log.contains("displayOff"), "no display off after unlocking")
     (s, f, pass) = make { $0.delay = 0; $0.stopOnUnlock = false }
-    s.start(); s.unlocked(); check(s.phase == .running, "keeps running if the switch is off")
+    s.start(); f.screenLocked = false; s.unlocked(); check(s.phase == .running, "keeps running if the switch is off")
     (s, f, pass) = make { $0.delay = 5; $0.duration = 30; $0.sleepWhenDone = true }
     s.start(); pass(1900)
     check(s.phase == .idle && f.log == ["awake", "release"], "missed session never locks or sleeps on wake")
@@ -125,7 +131,7 @@ import ServiceManagement
     s.start(); f.screenLocked = false; pass(2)
     check(s.phase == .idle && !f.log.contains("displayOff"), "rechecks lock immediately before display off")
     (s, f, pass) = make { $0.delay = 0; $0.stopOnUnlock = false }
-    s.start(); s.unlocked(); pass(2)
+    s.start(); f.screenLocked = false; s.unlocked(); pass(2)
     check(s.phase == .running && !f.log.contains("displayOff"), "returning user cancels pending display off")
     s.stop()
     (s, f, pass) = make { $0.delay = 0; $0.lock = false; $0.duration = 1; $0.sleepWhenDone = true }
@@ -160,7 +166,7 @@ import ServiceManagement
     s.stop()
     for wakeAt in [59, 60, 61] {
         (s, f, pass) = make { $0.delay = 0; $0.duration = 1; $0.sleepWhenDone = true }
-        s.start(); pass(2); s.willSleep(); pass(Double(wakeAt - 2))
+        s.start(); pass(2); pass(55); s.willSleep(); pass(Double(wakeAt - 57))
         check(s.phase == .running, "timer suspended until wake at \(wakeAt)")
         s.didWake(); pass(1)
         check(s.phase == .idle && !f.log.contains("sleep"), "wake near deadline never immediately sleeps at \(wakeAt)")
@@ -217,6 +223,8 @@ import ServiceManagement
     f.power = .noBattery; s.start()
     check(s.phase == .running, "Mac without internal battery can start")
     f.power = .unavailable; pass(2)
+    check(s.phase == .running && !f.log.contains("displayOff"), "retry before giving up on battery reading")
+    pass(3)
     check(s.phase == .idle && !f.log.contains("displayOff"), "unreadable battery stops protected session before display action")
     (s, f, pass) = make { $0.delay = 0; $0.batteryFloor = 0 }
     f.power = .unavailable; s.start()

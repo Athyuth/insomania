@@ -4,9 +4,10 @@ import SwiftUI
 // Renders the pictures in docs/ from the real panel, without locking or sleeping anything.
 @MainActor final class Pretend: System {
     func keepAwake() -> Bool { true }
-    func allowSleep() {}
+    func allowSleep() -> Bool { true }
+    func cancelPowerCommand() {}
     func lockScreen() -> Bool { true }
-    let screenLocked = true
+    let screenLocked: Bool? = true
     func perform(_ action: PowerAction, completion: @escaping PowerCompletion) { completion(true) }
     func battery() -> BatteryReading { .noBattery }
 }

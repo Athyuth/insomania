@@ -31,6 +31,7 @@ func checkSettingsMatrix() -> Bool {
             time += .seconds(86400)
             session.tick()
             guard session.phase == .running, session.remaining == nil else { return false }
+            fake.screenLocked = false
             session.unlocked()
             if options.stopOnUnlock { expected.append("release") }
         } else {

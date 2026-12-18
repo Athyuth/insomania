@@ -10,7 +10,21 @@ mkdir -p .build/Insomania.app
 touch .build/Insomania.app/stale
 xattr -wx com.apple.FinderInfo 0000000000000000040000000000000000000000000000000000000000000000 .build/Insomania.app
 mkdir "$work/tmp"
-TMPDIR="$work/tmp" ./scripts/build.sh
+export TMPDIR="$work/tmp"
+./scripts/build.sh &
+first=$!
+./scripts/build.sh &
+second=$!
+wait "$first"
+wait "$second"
+test ! -e .build/publish.lock
+echo "PASS concurrent builders both published and verified their output"
+plist=.build/Insomania.app/Contents/Info.plist
+test "$(plutil -extract CFBundleShortVersionString raw "$plist")" = "1.1.0"
+test "$(plutil -extract CFBundleVersion raw "$plist")" -gt 1
+sourceID=$(shasum -a 256 Sources/*.swift scripts/build.sh scripts/make-icon.swift | shasum -a 256 | cut -c1-12)
+test "$(plutil -extract InsomaniaSource raw "$plist")" = "$sourceID"
+echo "PASS release version, build number and source fingerprint"
 test -L .build/Insomania.app
 ditto .build/Insomania.app "$work/Installed.app"
 test ! -L "$work/Installed.app"

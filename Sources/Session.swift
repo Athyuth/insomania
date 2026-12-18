@@ -19,14 +19,25 @@ struct Options: Equatable {
     var canSleepWhenDone: Bool { duration > 0 }
 
     static func load(_ d: UserDefaults) -> Options {
+        func choice(_ key: String, _ allowed: [Int]) -> Int? {
+            guard let number = d.object(forKey: key) as? NSNumber,
+                  CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  let value = number as? Int, allowed.contains(value) else { return nil }
+            return value
+        }
+        func flag(_ key: String) -> Bool? {
+            guard let number = d.object(forKey: key) as? NSNumber,
+                  CFGetTypeID(number) == CFBooleanGetTypeID() else { return nil }
+            return number.boolValue
+        }
         var o = Options()
-        if let v = d.object(forKey: "delay") as? Int, delays.contains(v) { o.delay = v }
-        if let v = d.object(forKey: "duration") as? Int, durations.contains(v) { o.duration = v }
-        if let v = d.object(forKey: "lock") as? Bool { o.lock = v }
-        if let v = d.object(forKey: "displayOff") as? Bool { o.displayOff = v }
-        if let v = d.object(forKey: "sleepWhenDone") as? Bool { o.sleepWhenDone = v }
-        if let v = d.object(forKey: "stopOnUnlock") as? Bool { o.stopOnUnlock = v }
-        if let v = d.object(forKey: "batteryFloor") as? Int, floors.contains(v) { o.batteryFloor = v }
+        o.delay = choice("delay", delays) ?? o.delay
+        o.duration = choice("duration", durations) ?? o.duration
+        o.batteryFloor = choice("batteryFloor", floors) ?? o.batteryFloor
+        o.lock = flag("lock") ?? o.lock
+        o.displayOff = flag("displayOff") ?? o.displayOff
+        o.sleepWhenDone = flag("sleepWhenDone") ?? o.sleepWhenDone
+        o.stopOnUnlock = flag("stopOnUnlock") ?? o.stopOnUnlock
         return o
     }
 
@@ -50,13 +61,53 @@ enum PowerAction: String {
 
 typealias PowerCompletion = @MainActor @Sendable (Bool) -> Void
 
+/// Keep ownership until the child exits, including after cancellation or timeout.
+@MainActor
+final class PowerCommand {
+    private let process = Process()
+    private var cancelled = false
+    var isRunning: Bool { process.isRunning }
+
+    init(_ executable: URL, _ arguments: [String], timeout: Duration, completion: @escaping PowerCompletion) {
+        process.executableURL = executable
+        process.arguments = arguments
+        do { try process.run() }
+        catch { completion(false); return }
+        let deadline = ContinuousClock.now + timeout
+        Task {
+            while isRunning && !cancelled && ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            let timedOut = isRunning
+            if timedOut {
+                if !cancelled { process.terminate() }
+                let grace = ContinuousClock.now + .milliseconds(150)
+                while isRunning && ContinuousClock.now < grace {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                if isRunning { kill(process.processIdentifier, SIGKILL) }
+                while isRunning { try? await Task.sleep(for: .milliseconds(25)) }
+            }
+            if !cancelled {
+                completion(!timedOut && process.terminationReason == .exit && process.terminationStatus == 0)
+            }
+        }
+    }
+
+    func cancel() {
+        cancelled = true
+        if isRunning { process.terminate() }
+    }
+}
+
 /// The things that touch the Mac, kept separate so a test can replace them.
 @MainActor
 protocol System {
     func keepAwake() -> Bool
-    func allowSleep()
+    func allowSleep() -> Bool
+    func cancelPowerCommand()
     func lockScreen() -> Bool
-    var screenLocked: Bool { get }
+    var screenLocked: Bool? { get }
     func perform(_ action: PowerAction, completion: @escaping PowerCompletion)
     func battery() -> BatteryReading
 }
@@ -65,9 +116,25 @@ protocol System {
 final class MacSystem: System {
     private var assertion: IOPMAssertionID?
     private var hasInternalBattery = false
+    private var command: PowerCommand?
+    private lazy var desktop = Self.isDesktop(Self.productName())
+
+    private static func productName() -> String? {
+        let entry = IORegistryEntryFromPath(kIOMainPortDefault, "IODeviceTree:/product")
+        guard entry != 0 else { return nil }
+        defer { IOObjectRelease(entry) }
+        guard let data = IORegistryEntryCreateCFProperty(entry, "product-name" as CFString, nil, 0)?
+            .takeRetainedValue() as? Data else { return nil }
+        return String(decoding: data.prefix { $0 != 0 }, as: UTF8.self)
+    }
+
+    static func isDesktop(_ name: String?) -> Bool {
+        guard let name else { return false }
+        return ["iMac", "Mac mini", "Mac Studio", "Mac Pro"].contains { name.hasPrefix($0) }
+    }
 
     func keepAwake() -> Bool {
-        allowSleep()
+        guard allowSleep() else { return false }
         var id = IOPMAssertionID(0)
         guard IOPMAssertionCreateWithName(kIOPMAssertPreventUserIdleSystemSleep as CFString,
             IOPMAssertionLevel(kIOPMAssertionLevelOn), "Insomania is keeping your tasks running" as CFString,
@@ -76,9 +143,15 @@ final class MacSystem: System {
         return true
     }
 
-    func allowSleep() {
-        if let assertion { IOPMAssertionRelease(assertion) }
-        assertion = nil
+    @discardableResult func allowSleep() -> Bool {
+        guard let assertion else { return true }
+        let result = IOPMAssertionRelease(assertion)
+        guard result == kIOReturnSuccess else {
+            NSLog("Insomania could not release assertion %u (IOKit %d)", assertion, result)
+            return false
+        }
+        self.assertion = nil
+        return true
     }
 
     /// Not a public macOS function, so a future update could remove it.
@@ -95,34 +168,25 @@ final class MacSystem: System {
     }
 
     // This session key is undocumented. Missing data cannot confirm a lock.
-    var screenLocked: Bool {
+    var screenLocked: Bool? {
         let session = CGSessionCopyCurrentDictionary() as? [String: Any]
-        return session?["CGSSessionScreenIsLocked"] as? Bool == true
+        return session?["CGSSessionScreenIsLocked"] as? Bool
+    }
+
+    func cancelPowerCommand() {
+        command?.cancel()
+        command = nil
     }
 
     func perform(_ action: PowerAction, completion: @escaping PowerCompletion) {
-        Self.runPowerCommand(URL(fileURLWithPath: "/usr/bin/pmset"), [action.rawValue], completion: completion)
+        cancelPowerCommand()
+        command = Self.runPowerCommand(URL(fileURLWithPath: "/usr/bin/pmset"), [action.rawValue], completion: completion)
     }
 
+    @discardableResult
     static func runPowerCommand(_ executable: URL, _ arguments: [String], timeout: Duration = .seconds(10),
-                                completion: @escaping PowerCompletion) {
-        let process = Process()
-        process.executableURL = executable
-        process.arguments = arguments
-        do { try process.run() }
-        catch { completion(false); return }
-        let deadline = ContinuousClock.now + timeout
-        Task { @MainActor in
-            while process.isRunning {
-                if ContinuousClock.now >= deadline {
-                    process.terminate()
-                    completion(false)
-                    return
-                }
-                try? await Task.sleep(for: .milliseconds(50))
-            }
-            completion(process.terminationReason == .exit && process.terminationStatus == 0)
-        }
+                                completion: @escaping PowerCompletion) -> PowerCommand {
+        PowerCommand(executable, arguments, timeout: timeout, completion: completion)
     }
 
     func battery() -> BatteryReading {
@@ -139,7 +203,7 @@ final class MacSystem: System {
         if descriptions.contains(where: { $0[kIOPSTypeKey] as? String == kIOPSInternalBatteryType }) {
             hasInternalBattery = true
         }
-        return Self.readBattery(descriptions, expected: hasInternalBattery || descriptions.count != sources.count)
+        return Self.readBattery(descriptions, expected: hasInternalBattery || !desktop || descriptions.count != sources.count)
     }
 
     static func readBattery(_ sources: [[String: Any]], expected: Bool) -> BatteryReading {
@@ -159,15 +223,38 @@ final class Session {
     enum Phase: Equatable { case idle, starting, verifyingLock, running }
 
     var options: Options { didSet { options.save(defaults) } }
-    private(set) var phase = Phase.idle
+    struct MenuState: Equatable {
+        let active: Bool
+        let title: String
+    }
+    private(set) var menu = MenuState(active: false, title: "")
+    private func updateMenu() {
+        let active = phase != .idle
+        let value = MenuState(active: active, title: active ? remaining.map(Self.menuBarTime) ?? "" : "")
+        if value != menu { menu = value }
+    }
+
+    private(set) var phase = Phase.idle { didSet { updateMenu() } }
     /// Seconds until the screen locks or turns off.
     private(set) var countdown = 0
     /// Seconds left; nil when running until stopped.
-    private(set) var remaining: Int?
+    private(set) var remaining: Int? { didSet { updateMenu() } }
     /// Why the last session ended or what went wrong.
     private(set) var message: String?
 
     var onWarning: (() -> Void)?
+    private(set) var warnings: [String] = []
+
+    private func warn(_ text: String) {
+        message = text
+        if !warnings.contains(text) { warnings.append(text) }
+        onWarning?()
+    }
+
+    func acknowledgeWarning() {
+        guard !warnings.isEmpty else { return }
+        if message == warnings.removeFirst() { message = nil }
+    }
 
     static func menuBarTime(_ seconds: Int) -> String {
         let minutes = (seconds + 59) / 60
@@ -184,7 +271,9 @@ final class Session {
     private var nextBatteryCheck = ContinuousClock.now
     private var nextLockCheck = ContinuousClock.now
     private var observedLock = false
-    private var suspended = false
+    private var suspendedAt: ContinuousClock.Instant?
+    private var batteryRetryUntil: ContinuousClock.Instant?
+    private var releasePending = false
     private var suppressSleepUntil: ContinuousClock.Instant?
     private var sessionID = UUID()
     private var timer: Timer?
@@ -202,23 +291,36 @@ final class Session {
         let reason: String
         switch system.battery() {
         case .unavailable:
+            if phase != .idle {
+                let deadline = batteryRetryUntil ?? time + .seconds(3)
+                if time < deadline {
+                    batteryRetryUntil = deadline
+                    nextBatteryCheck = time + .seconds(1)
+                    return false
+                }
+            }
             reason = "Can’t check the battery limit. Try again or turn the limit off."
         case .level(let percent, true) where percent <= options.batteryFloor:
             reason = "Battery is at \(percent)%. Plug in the charger first."
-        default: return true
+        default: batteryRetryUntil = nil; return true
         }
         if phase == .idle { message = reason }
-        else { stop(reason); onWarning?() }
+        else { stop(reason); warn(reason) }
         return false
     }
 
     func start() {
-        guard phase == .idle, !suspended else { return }
+        guard phase == .idle else { return }
+        // A user-initiated start also proves the machine is awake.
+        suspendedAt = nil
+        system.cancelPowerCommand()
+        batteryRetryUntil = nil
         sessionID = UUID()
         message = nil
         let time = now()
         guard checkBattery(at: time) else { return }
         guard system.keepAwake() else { message = "macOS refused to keep the Mac awake."; return }
+        releasePending = false
         phase = .starting
         observedLock = false
         nextLockCheck = time
@@ -226,7 +328,8 @@ final class Session {
         endAt = options.duration > 0 ? startAt + .seconds(options.duration * 60) : nil
         displayOffAt = nil
         tick()
-        guard phase != .idle else { return }
+        guard phase != .idle || releasePending else { return }
+        timer?.invalidate()
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
@@ -235,39 +338,56 @@ final class Session {
     }
 
     func stop(_ reason: String? = nil) {
-        timer?.invalidate(); timer = nil
-        system.allowSleep()
+        sessionID = UUID()
+        system.cancelPowerCommand()
+        releasePending = !system.allowSleep()
+        if !releasePending { timer?.invalidate(); timer = nil }
         phase = .idle; countdown = 0; remaining = nil; endAt = nil; displayOffAt = nil
         lockDeadline = nil
+        batteryRetryUntil = nil
         message = reason
+        if releasePending { warn("Couldn’t release the keep-awake request. Retrying.") }
     }
 
     func willSleep() {
-        suspended = true
+        suspendedAt = now()
         cancelPendingActions()
     }
 
     private func cancelPendingActions() {
         if phase == .starting || phase == .verifyingLock {
             stop("Cancelled because the Mac slept.")
+        } else if phase == .running {
+            system.cancelPowerCommand()
         }
         displayOffAt = nil
     }
 
     func didWake() {
-        suspended = false
-        cancelPendingActions()
-        let time = now()
-        suppressSleepUntil = time + .seconds(5)
-        nextBatteryCheck = time
-        nextLockCheck = time
+        resume(at: now())
         tick()
     }
 
+    private func resume(at time: ContinuousClock.Instant) {
+        suspendedAt = nil
+        cancelPendingActions()
+        suppressSleepUntil = time + .seconds(5)
+        nextBatteryCheck = time
+        nextLockCheck = time
+    }
+
     func unlocked() {
+        // Distributed notifications can arrive after another lock has succeeded.
+        guard system.screenLocked != true else { return }
+        handleUnlock()
+    }
+
+    private func handleUnlock() {
         guard phase == .running || phase == .verifyingLock else { return }
         if options.stopOnUnlock { stop(message ?? "Stopped on unlock"); return }
-        if phase == .verifyingLock { lockFailed(); return }
+        system.cancelPowerCommand()
+        lockDeadline = nil
+        phase = .running
         observedLock = false
         displayOffAt = nil
     }
@@ -277,14 +397,13 @@ final class Session {
         system.perform(action) { [weak self] success in
             guard let self, !success, self.sessionID == id else { return }
             if action == .displayOff && self.phase != .running { return }
-            self.message = action == .sleep ? "Couldn’t put the Mac to sleep." : "Couldn’t turn off the display."
-            self.onWarning?()
+            self.warn(action == .sleep ? "Couldn’t put the Mac to sleep." : "Couldn’t turn off the display.")
         }
     }
 
     private func lockFailed() {
-        stop("Couldn’t confirm the screen lock. Press Control-Command-Q.")
-        onWarning?()
+        stop()
+        warn("Couldn’t confirm the screen lock. Press Control-Command-Q.")
     }
 
     private func secondsLeft(_ duration: Duration) -> Int {
@@ -292,25 +411,53 @@ final class Session {
         return max(0, Int(parts.seconds) + (parts.attoseconds > 0 ? 1 : 0))
     }
 
-    func tick() {
-        guard phase != .idle, !suspended else { return }
-        let time = now()
-        let expired = endAt.map { time >= $0 } ?? false
+    private func finish(at time: ContinuousClock.Instant, deadline: ContinuousClock.Instant) {
+        guard phase == .running, options.sleepWhenDone else { stop("Finished"); return }
+        // Compare the scheduled end, independent of when the run loop delivers this tick.
+        if let until = suppressSleepUntil, deadline <= until {
+            stop("Finished. Skipped sleep after waking.")
+            return
+        }
+        guard time - deadline <= .seconds(5) else {
+            stop("Finished. Skipped a delayed sleep request.")
+            return
+        }
+        if options.stopOnUnlock && observedLock {
+            switch system.screenLocked {
+            case false: handleUnlock(); return
+            case nil: stop("Finished. Couldn’t confirm the lock, so sleep was skipped."); return
+            case true: break
+            }
+        }
+        guard checkBattery(at: time) else { return }
+        stop("Finished")
+        if !releasePending { perform(.sleep) }
+    }
 
-        // A delayed timer must never turn a missed lock deadline into a success.
-        if phase == .verifyingLock, let deadline = lockDeadline, time >= deadline || expired {
+    func tick() {
+        if releasePending {
+            if system.allowSleep() {
+                releasePending = false
+                timer?.invalidate(); timer = nil
+                message = "Released the keep-awake request."
+            }
+            return
+        }
+        guard phase != .idle else { return }
+        let time = now()
+        if let suspendedAt {
+            // No timer callbacks execute during sleep. Recover on a resumed run loop
+            // even if the workspace did not deliver its matching wake notification.
+            guard time - suspendedAt >= .seconds(5) else { return }
+            resume(at: time)
+        }
+        if phase == .verifyingLock, let deadline = lockDeadline, time >= deadline {
             lockFailed()
             return
         }
-        if expired, let endAt {
-            let sleep = phase == .running && options.sleepWhenDone &&
-                time - endAt <= .seconds(1) && time >= (suppressSleepUntil ?? time)
-            if sleep {
-                if options.stopOnUnlock && observedLock && !system.screenLocked { unlocked(); return }
-                guard checkBattery(at: time) else { return }
-            }
-            stop("Finished")
-            if sleep { perform(.sleep) }
+        if batteryRetryUntil != nil && time < nextBatteryCheck { return }
+        if let endAt, time >= endAt {
+            finish(at: time, deadline: endAt)
             return
         }
 
@@ -330,14 +477,17 @@ final class Session {
                 phase = .verifyingLock
                 lockDeadline = time + .seconds(5)
                 guard system.lockScreen() else { lockFailed(); return }
+                guard phase == .verifyingLock else { return }
             } else {
                 phase = .running
             }
             if options.displayOff { displayOffAt = time + .seconds(options.lock ? 2 : 0) }
         }
 
-        if phase == .verifyingLock {
-            guard system.screenLocked else { return }
+        if phase == .verifyingLock, let deadline = lockDeadline {
+            let locked = system.screenLocked
+            guard now() < deadline else { lockFailed(); return }
+            guard locked == true else { return }
             observedLock = true
             nextLockCheck = time + .seconds(5)
             lockDeadline = nil
@@ -345,19 +495,23 @@ final class Session {
         }
 
         if let at = displayOffAt, time >= at {
-            displayOffAt = nil
-            if time - at <= .seconds(3) {
-                if options.lock && !system.screenLocked { unlocked(); return }
+            if time - at > .seconds(3) {
+                displayOffAt = nil
+            } else {
+                if options.lock {
+                    guard let locked = system.screenLocked else { return }
+                    if !locked { handleUnlock(); return }
+                }
                 if !startingNow && !batteryDue && !checkBattery(at: time) { return }
+                displayOffAt = nil
                 perform(.displayOff)
             }
         }
 
-        // Also catch manual locks when automatic locking is disabled.
         if options.stopOnUnlock && time >= nextLockCheck {
             nextLockCheck = time + .seconds(5)
-            let locked = system.screenLocked
-            if observedLock && !locked { unlocked(); return }
+            guard let locked = system.screenLocked else { return }
+            if observedLock && !locked { handleUnlock(); return }
             observedLock = locked
         }
     }
