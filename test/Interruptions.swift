@@ -104,9 +104,13 @@ func checkInterruptions(_ check: (Bool, String) -> Void) {
     fake.power = .level(10, onBattery: true)
     step(1)
     check(session.phase == .idle, "low battery during retry stops immediately")
-    check(MacSystem.isDesktop("Mac mini (2024)") && MacSystem.isDesktop("iMac") &&
-          !MacSystem.isDesktop("MacBook Air") && !MacSystem.isDesktop(nil) && !MacSystem.isDesktop("Unknown"),
-          "only identified desktops bypass missing battery hardware")
+    check(!MacSystem.batteryExpected(previouslySeen: false, hasLid: false, complete: true),
+          "batteryless desktops and virtual machines need no model list")
+    check(MacSystem.batteryExpected(previouslySeen: false, hasLid: true, complete: true) &&
+          MacSystem.batteryExpected(previouslySeen: false, hasLid: nil, complete: true) &&
+          MacSystem.batteryExpected(previouslySeen: true, hasLid: false, complete: true) &&
+          MacSystem.batteryExpected(previouslySeen: false, hasLid: false, complete: false),
+          "lid, unknown hardware, prior battery or incomplete data retains battery protection")
 
     start()
     fake.releaseWorks = false
@@ -127,6 +131,120 @@ func checkInterruptions(_ check: (Bool, String) -> Void) {
     session.start()
     check(fake.cancelled == afterSleep + 1, "restart cancels pending sleep command")
     session.stop()
+
+    // A real unlock can precede the change in the session dictionary.
+    start()
+    step(2)
+    session.unlocked()
+    fake.screenLocked = nil
+    step(0.5)
+    check(session.phase == .idle && session.message == "Stopped on unlock",
+          "early unlock is reconciled when the locked flag disappears")
+
+    fake.onLock = { fake.screenLocked = nil }
+    start(Options(delay: 0, stopOnUnlock: false))
+    session.unlocked()
+    step(1)
+    check(session.phase == .verifyingLock, "unknown notification cannot bypass verification")
+    step(4)
+    check(session.phase == .idle && session.warnings.first?.contains("lock") == true,
+          "unconfirmed lock still times out with stop on unlock disabled")
+    fake.onLock = nil
+
+    start()
+    session.willSleep()
+    step(90)
+    session.stop()
+    session.options.delay = 5
+    session.start()
+    session.didWake()
+    check(session.phase == .starting, "old wake cannot cancel a new countdown")
+    step(5)
+    check(session.phase == .running, "new session starts normally after old wake")
+    start()
+    step(2)
+    session.willSleep()
+    time += .seconds(1788)
+    session.didWake()
+    step(7)
+    session.didWake()
+    step(3)
+    check(fake.log.last == "sleep", "duplicate wake does not extend sleep suppression")
+
+    start()
+    fake.screenLocked = nil
+    step(2)
+    step(4)
+    check(session.phase == .running && !fake.log.contains("displayOff") &&
+          session.warnings.first?.contains("display") == true, "expired display request is reported")
+    check(!session.canPresentWarning, "known lock defers warning activation even if the flag is missing")
+    session.unlocked()
+    check(session.canPresentWarning && !session.warnings.isEmpty, "unlock makes the warning available")
+    fake.lockWorks = false
+    session.start()
+    check(session.warnings.count == 2 && session.warnings.first?.contains("lock") == true,
+          "lock failure outranks an older display warning")
+    session.acknowledgeWarning()
+    check(session.warnings.first?.contains("display") == true, "older warning remains available")
+    fake.lockWorks = true
+
+    fake.onLock = { fake.screenLocked = nil }
+    start()
+    step(4)
+    fake.screenLocked = true
+    fake.power = .unavailable
+    step(0.5)
+    fake.power = .level(70, onBattery: true)
+    step(1)
+    check(session.phase == .running && !fake.log.contains("displayOff") && !session.warnings.isEmpty,
+          "combined lock and battery delays cannot silently discard display off")
+    fake.onLock = nil
+    start()
+    step(2)
+    fake.releaseWorks = false
+    step(1798)
+    check(session.phase == .releasing && session.menu.active && !fake.log.contains("sleep"),
+          "failed release keeps active status until the assertion is gone")
+    step(0.5)
+    check(fake.log.filter { $0 == "release" }.count == 1, "release does not retry every timer tick")
+    step(0.5)
+    step(1)
+    check(fake.log.filter { $0 == "release" }.count == 2, "release retry backs off after another failure")
+    fake.releaseWorks = true
+    step(1)
+    check(session.phase == .idle && !session.menu.active && session.warnings.isEmpty &&
+          Array(fake.log.suffix(2)) == ["release", "sleep"], "successful recovery clears warning and sleeps once")
+    step(1)
+    check(fake.log.filter { $0 == "sleep" }.count == 1, "recovered sleep cannot replay")
+
+    for interruption in ["wake", "unlock", "stale", "battery"] {
+        start()
+        step(2)
+        fake.releaseWorks = false
+        step(1798)
+        switch interruption {
+        case "wake": session.willSleep(); session.didWake()
+        case "unlock": fake.screenLocked = nil; session.unlocked()
+        case "battery": fake.power = .level(10, onBattery: true)
+        default: break
+        }
+        fake.releaseWorks = true
+        step(interruption == "stale" ? 6 : 1)
+        check(session.phase == .idle && !fake.log.contains("sleep"), "release recovery skips unsafe sleep after \(interruption)")
+    }
+
+    fake.commandRunning = true
+    start(Options(delay: 0, lock: false))
+    check(session.phase == .starting && fake.log == ["awake"], "restart waits for the cancelled child while holding idle prevention")
+    fake.commandRunning = false
+    step(0.5)
+    check(fake.log == ["awake", "displayOff"], "new display action runs only after previous process exit")
+    fake.commandRunning = true
+    start()
+    step(5)
+    check(session.phase == .idle && !fake.log.contains("lock") && !session.warnings.isEmpty,
+          "stalled previous command prevents overlapping power actions")
+    fake.commandRunning = false
 
     prefs.removePersistentDomain(forName: suite)
     for key in ["duration", "delay", "batteryFloor"] { prefs.set(false, forKey: key) }

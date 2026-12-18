@@ -8,6 +8,7 @@ import ServiceManagement
     func keepAwake() -> Bool { log.append("awake"); return acceptsAssertion }
     var releaseWorks = true
     var cancelled = 0
+    var commandRunning = false
     var onLock: (() -> Void)?
     func allowSleep() -> Bool { log.append("release"); return releaseWorks }
     func cancelPowerCommand() { cancelled += 1 }

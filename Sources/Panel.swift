@@ -6,24 +6,49 @@ import SwiftUI
 /// A bright cat's-eye amber, used instead of the system accent colour.
 let amber = Color(red: 1.0, green: 0.72, blue: 0.11)
 
-/// On: solid amber with a dark symbol. Off: dim, with a faded, struck-through symbol.
+/// A subtle highlight keeps the capsule edge visible on both light and dark desktops.
+private struct GlassCapsule: ViewModifier {
+    let tint: Color?
+    @Environment(\.isEnabled) private var enabled
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        let color = tint ?? Color.primary
+        content
+            .background {
+                Capsule().fill(LinearGradient(colors: [
+                    color.opacity(tint == nil ? 0.08 : 0.19),
+                    color.opacity(0.035), color.opacity(tint == nil ? 0.04 : 0.12)
+                ], startPoint: .top, endPoint: .bottom))
+            }
+            .glassEffect(.regular.tint(tint?.opacity(scheme == .dark ? 0.25 : 0.33)).interactive(enabled), in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(LinearGradient(colors: [
+                    .white.opacity(0.65), color.opacity(0.09), color.opacity(0.38)
+                ], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
+                .allowsHitTesting(false)
+            }
+    }
+}
+
 struct LitToggle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.colorScheme) private var scheme
 
     func makeBody(configuration: Configuration) -> some View {
         let on = configuration.isOn
         Button { configuration.isOn.toggle() } label: {
             configuration.label
-                .foregroundStyle(on ? Color.black.opacity(0.85) : Color.secondary)
-                .frame(maxWidth: .infinity).frame(height: 34)
-                .background(on ? amber : Color.primary.opacity(0.07), in: Capsule())
+                .foregroundStyle(on ? (scheme == .dark ? Color(red: 1, green: 0.83, blue: 0.34) : Color(red: 0.42, green: 0.21, blue: 0.01)) : Color.secondary)
+                .frame(maxWidth: .infinity).frame(height: 36)
+                .modifier(GlassCapsule(tint: on ? amber : nil))
                 .overlay {
                     if !on { Rectangle().fill(Color.secondary).frame(width: 1.5, height: 24).rotationEffect(.degrees(45)) }
                 }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .opacity(isEnabled ? 1 : 0.5)
+        .opacity(isEnabled ? 1 : 0.95)
     }
 }
 
@@ -73,10 +98,12 @@ struct ValueMenu: View {
             Label(label(value), systemImage: symbol).labelStyle(.titleAndIcon).monospacedDigit()
         }
         .menuStyle(.button)
-        .buttonStyle(.bordered)
+        .buttonStyle(.plain)
         .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(maxWidth: .infinity)
+        .font(.system(size: 12, weight: .medium))
+        .frame(maxWidth: .infinity).frame(height: 30)
+        .modifier(GlassCapsule(tint: nil))
+        .contentShape(Capsule())
         .named("\(name): \(label(value))", in: hint, id: name)
     }
 }
@@ -144,13 +171,14 @@ struct Panel: View {
     let login: LoginItem
     var hint = Hint()
 
+    @Environment(\.colorScheme) private var scheme
     private var active: Bool { session.phase != .idle }
 
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 11) {
             VStack(spacing: 0) {
-                Text(bigClock).font(.system(size: 30, weight: .medium).monospacedDigit())
-                    .foregroundStyle(active ? .primary : .secondary)
+                Text(bigClock).font(.system(size: 32, weight: .medium, design: .rounded).monospacedDigit())
+                    .foregroundStyle(.primary.opacity(active ? 1 : 0.88))
                 if let warning = session.warnings.first {
                     HStack {
                         Text(warning).font(.caption).fixedSize(horizontal: false, vertical: true)
@@ -164,7 +192,7 @@ struct Panel: View {
                 }
             }
 
-            HStack(spacing: 4) {
+            HStack(spacing: 7) {
                 ValueMenu(name: "Start after", symbol: "timer", value: $session.options.delay,
                           choices: Options.delays, label: Self.delayName, hint: hint)
                 ValueMenu(name: "Run for", symbol: "hourglass", value: $session.options.duration,
@@ -174,7 +202,7 @@ struct Panel: View {
             }
             .disabled(active)
 
-            HStack(spacing: 4) {
+            HStack(spacing: 7) {
                 IconToggle(name: "Lock the Mac", symbol: "lock.fill", isOn: $session.options.lock, hint: hint)
                 IconToggle(name: "Display off", symbol: "display", isOn: $session.options.displayOff, hint: hint)
                 IconToggle(name: "Stop on unlock", symbol: "lock.open.fill", isOn: $session.options.stopOnUnlock, hint: hint)
@@ -188,9 +216,11 @@ struct Panel: View {
 
             Button { if active { session.stop() } else { session.start(); if session.phase != .idle && session.message == nil { close() } } } label: {
                 Image(systemName: active ? "stop.fill" : "play.fill")
-                    .foregroundStyle(active ? Color.white : Color.black.opacity(0.85))
-                    .frame(maxWidth: .infinity).frame(height: 36)
-                    .background(active ? Color.red : amber, in: Capsule())
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(scheme == .dark ? .white : .black.opacity(0.82))
+                    .frame(maxWidth: .infinity).frame(height: 40)
+                    .modifier(GlassCapsule(tint: active ? .red : amber))
+                    .background(Capsule().fill((active ? Color.red : amber).opacity(0.28)))
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -217,7 +247,18 @@ struct Panel: View {
         }
         .tint(amber)
         .padding(14)
-        .frame(width: 260)
+        .frame(width: 284)
+        .background {
+            RoundedRectangle(cornerRadius: 26, style: .continuous)
+                .fill(LinearGradient(colors: [.white.opacity(0.13), .clear, .primary.opacity(0.03)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .glassEffect(.regular.tint(scheme == .dark ? .black.opacity(0.24) : .white.opacity(0.10)), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 26, style: .continuous)
+                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06), .white.opacity(0.25)],
+                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
+                }
+        }
         .focusEffectDisabled()
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()
@@ -227,6 +268,7 @@ struct Panel: View {
     private var bigClock: String {
         switch session.phase {
         case .idle: session.options.duration == 0 ? "∞" : Self.clock(session.options.duration * 60)
+        case .releasing: "Stopping…"
         case .starting: "\(session.countdown)"
         case .verifyingLock, .running: session.remaining.map(Self.clock) ?? "∞"
         }

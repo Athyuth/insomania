@@ -11,9 +11,9 @@ CACHE="${tmp%/}/local.insomania-$key"
 mkdir -p "$CACHE"
 WORK=$(mktemp -d "$CACHE/work.XXXXXXXX")
 trap 'rm -rf "$WORK"' EXIT
-VERSION=1.1.0
+VERSION=1.2.0
 BUILD=$(date -u +%s)
-SOURCE=$(shasum -a 256 Sources/*.swift scripts/build.sh scripts/make-icon.swift | shasum -a 256 | cut -c1-12)
+SOURCE=$(shasum -a 256 Sources/*.swift scripts/build.sh scripts/make-icon.swift scripts/publish.swift | shasum -a 256 | cut -c1-12)
 APP="$WORK/Insomania.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$WORK/AppIcon.iconset"
 swiftc -O -parse-as-library -swift-version 6 -target arm64-apple-macos26.0 Sources/*.swift -o "$APP/Contents/MacOS/Insomania"
@@ -52,9 +52,9 @@ until /usr/bin/shlock -p "$$" -f .build/publish.lock; do
     sleep 0.1
 done
 trap 'rm -f .build/publish.lock; rm -rf "$WORK"' EXIT
-rm -rf "$CACHE/Insomania.app" .build/Insomania.app .build/AppIcon.iconset
-mv "$APP" "$CACHE/Insomania.app"
-ln -s "$CACHE/Insomania.app" .build/Insomania.app
-ditto --noextattr "$WORK/AppIcon.iconset" .build/AppIcon.iconset
+# Keep the published directory outside the cleanup trap, even on interruption.
+generation="$CACHE/release.${WORK##*.}"
+mv "$WORK" "$generation"
+swift scripts/publish.swift "$generation"
 codesign --verify --strict .build/Insomania.app
 echo "Built .build/Insomania.app $VERSION ($BUILD, $SOURCE)"

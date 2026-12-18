@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         session.onWarning = { [weak self] in
-            guard let self, !self.popover.isShown else { return }
+            guard let self, self.session.canPresentWarning, !self.popover.isShown else { return }
             self.show()
         }
         // Delivered immediately: a menu bar app is rarely the active one, and macOS would otherwise hold it back.
@@ -32,7 +32,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     @objc private func didWake(_ note: Notification) { session.didWake() }
     @objc private func screenUnlocked(_ note: Notification) {
         session.unlocked()
-        if !session.warnings.isEmpty && !popover.isShown { show() }
     }
 
     func applicationWillTerminate(_ notification: Notification) { session.stop() }
