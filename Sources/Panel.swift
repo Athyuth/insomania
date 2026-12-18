@@ -171,6 +171,7 @@ struct Panel: View {
     var close: () -> Void = {}
     let login: LoginItem
     var hint = Hint()
+    var usesPopoverGlass = false
 
     @Environment(\.colorScheme) private var scheme
     private var active: Bool { session.phase != .idle }
@@ -259,19 +260,23 @@ struct Panel: View {
         .padding(14)
         .frame(width: 284)
         .background {
-            RoundedRectangle(cornerRadius: 26, style: .continuous)
-                .fill(LinearGradient(colors: [palette.toggle.opacity(0.12), .clear, palette.start.opacity(0.17)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
-                .background {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .fill((scheme == .dark ? palette.midnight : .white).opacity(reduceTransparency ? 1 : 0.18))
-                }
-                .glassEffect(.clear, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 26, style: .continuous)
-                        .strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .white.opacity(0.06), .white.opacity(0.25)],
-                                                     startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
-                }
+            let wash = LinearGradient(colors: [palette.toggle.opacity(0.12), .clear, palette.start.opacity(0.17)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
+            let backing = (scheme == .dark ? palette.midnight : Color.white).opacity(reduceTransparency ? 1 : 0.18)
+            if usesPopoverGlass {
+                // The native popover supplies one continuous glass surface, including its arrow.
+                wash.background(backing).ignoresSafeArea()
+            } else {
+                let shape = RoundedRectangle(cornerRadius: 26, style: .continuous)
+                shape.fill(wash)
+                    .background { shape.fill(backing) }
+                    .glassEffect(.clear, in: shape)
+                    .overlay {
+                        shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.5), .clear, palette.toggle.opacity(0.25)],
+                                                         startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.85)
+                        .allowsHitTesting(false)
+                    }
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             login.refresh()

@@ -47,7 +47,10 @@ struct PanelTests {
         }
         settle()
         let popover = NSPopover()
-        let host = NSHostingController(rootView: view.rootView)
+        popover.hasFullSizeContent = true
+        var root = view.rootView.panel
+        root.usesPopoverGlass = true
+        let host = NSHostingController(rootView: WallpaperPanel(panel: root, wallpaper: nil))
         popover.contentViewController = host
         popover.contentSize = view.fittingSize
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .minY)
@@ -150,6 +153,11 @@ struct PanelTests {
         MenuBar.render(menu, on: button, compact: true)
         check(button.title.isEmpty && button.image != nil && button.toolTip?.contains("9:17") == true &&
               button.accessibilityLabel()?.contains("9:17") == true, "compact mode preserves accessible countdown and cat")
+        MenuBar.render(menu, on: button, compact: true, panelOpen: true)
+        check(button.toolTip == nil && button.accessibilityLabel()?.contains("9:17") == true,
+              "open panel suppresses overlapping tooltip and preserves accessible time")
+        MenuBar.render(menu, on: button, compact: true)
+        check(button.toolTip?.contains("9:17") == true, "closing panel restores timer tooltip")
         let screen = NSRect(x: 0, y: 0, width: 1440, height: 900)
         let area = NSRect(x: 800, y: 868, width: 640, height: 32)
         check(!MenuBar.fits(NSRect(x: 780, y: 870, width: 90, height: 24), screen: screen, rightOfNotch: area)

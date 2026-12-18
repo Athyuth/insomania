@@ -27,9 +27,9 @@ enum MenuBar {
         return frame.minX >= screen.minX
     }
 
-    static func render(_ menu: Session.MenuState, on button: NSStatusBarButton, compact: Bool) {
+    static func render(_ menu: Session.MenuState, on button: NSStatusBarButton, compact: Bool, panelOpen: Bool = false) {
         let description = "Insomania" + (menu.active ? (menu.title.isEmpty ? " — Active" : " —" + menu.title + " remaining") : "")
-        button.toolTip = description
+        button.toolTip = panelOpen ? nil : description
         button.setAccessibilityLabel(description)
         button.image = CatIcon.menuBar(active: menu.active)
         button.title = compact ? "" : menu.title

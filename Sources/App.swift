@@ -18,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             name: NSWindow.didChangeOcclusionStateNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(checkSpace(_:)),
             name: NSWindow.didMoveNotification, object: nil)
+        popover.hasFullSizeContent = true
         popover.behavior = .transient
         popover.delegate = self
         session.onWarning = { [weak self] in
@@ -58,7 +59,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
               !MenuBar.canAnchor(button) else { return }
         // Stay compact through this session to avoid oscillating as the item resizes.
         compact = true
-        MenuBar.render(session.menu, on: button, compact: true)
+        MenuBar.render(session.menu, on: button, compact: true, panelOpen: popover.isShown)
     }
 
     private func dismiss() {
@@ -75,7 +76,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let detached, detached.isVisible { detached.makeKeyAndOrderFront(nil); return }
         guard !popover.isShown else { return }
         guard let button = item.button else { return }
-        let panel = Panel(session: session, close: { [weak self] in self?.dismiss() }, login: LoginItem())
+        let anchored = fromButton || MenuBar.canAnchor(button)
+        let panel = Panel(session: session, close: { [weak self] in self?.dismiss() }, login: LoginItem(), usesPopoverGlass: anchored)
         let screen = button.window?.screen ?? NSScreen.main
         let wallpaper = screen.flatMap { NSWorkspace.shared.desktopImageURL(for: $0) }
         let content = NSHostingController(rootView: WallpaperPanel(panel: panel, wallpaper: wallpaper))
@@ -83,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         content.view.layoutSubtreeIfNeeded()
         NSApp.activate()
         // Spotlight and Finder must still work if macOS has hidden the status item.
-        if !fromButton && !MenuBar.canAnchor(button) {
+        if !anchored {
             let window = NSPanel(contentRect: NSRect(origin: .zero, size: content.view.fittingSize),
                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
             window.title = "Insomania"
@@ -96,11 +98,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         popover.contentSize = content.view.fittingSize
         popover.contentViewController = content
+        button.toolTip = nil
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         if let window = content.view.window { PanelFocus.open(window, event: event) }
     }
 
-    func popoverDidClose(_ notification: Notification) { popover.contentViewController = nil }
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
+        if let button = item.button { MenuBar.render(session.menu, on: button, compact: compact) }
+    }
 
     /// Redraws the icon whenever the state it reads changes.
     private func follow() {
@@ -108,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let button = item.button else { return }
             let menu = session.menu
             if !menu.active { compact = false }
-            MenuBar.render(menu, on: button, compact: compact)
+            MenuBar.render(menu, on: button, compact: compact, panelOpen: popover.isShown)
             if !button.title.isEmpty {
                 Task { @MainActor [weak self] in self?.compactIfNeeded() }
             }
