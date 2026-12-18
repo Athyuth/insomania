@@ -14,6 +14,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         item.button?.action = #selector(toggle)
         popover.behavior = .transient
         popover.delegate = self
+        session.onLockFailure = { [weak self] in
+            guard let self, !self.popover.isShown else { return }
+            self.show()
+        }
         // Delivered immediately: a menu bar app is rarely the active one, and macOS would otherwise hold it back.
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(screenUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"),
@@ -56,7 +60,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             guard let button = item.button else { return }
             let active = session.phase != .idle
             button.image = CatIcon.menuBar(active: active)
-            let title = session.remaining.map { String(format: " %d:%02d", $0 / 3600, ($0 + 59) / 60 % 60) } ?? ""
+            let title = session.remaining.map { Session.menuBarTime($0) } ?? ""
             button.title = active ? title : ""
             button.imagePosition = button.title.isEmpty ? .imageOnly : .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)

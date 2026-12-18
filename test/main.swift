@@ -13,6 +13,12 @@ import Foundation
 @MainActor func run() {
     var failed = 0
     func check(_ ok: Bool, _ name: String) { print(ok ? "PASS" : "FAIL", name); if !ok { failed += 1 } }
+    if CommandLine.arguments.contains("--simulate-failure") {
+        check(false, "intentional runner failure")
+    }
+    for (seconds, expected) in [(3600, "1:00"), (3599, "1:00"), (3540, "0:59"), (7199, "2:00"), (1, "0:01")] {
+        check(Session.menuBarTime(seconds) == " " + expected, "menu bar rounds \(seconds)s to \(expected)")
+    }
     let suite = "insomania.test"
     func make(_ change: (inout Options) -> Void) -> (Session, Fake, (TimeInterval) -> Void) {
         UserDefaults().removePersistentDomain(forName: suite)
@@ -39,8 +45,19 @@ import Foundation
     (s, f, pass) = make { _ in }
     f.power = (15, true); s.start(); check(s.phase == .idle && f.log.isEmpty && s.message != nil, "refuses to start on low battery")
     f.power = (80, true); s.start(); f.power = (20, true); pass(10); check(s.phase == .idle && f.log.last == "release", "stops at the battery floor")
+    check(f.log == ["awake", "release"], "low battery cancels before locking")
     (s, f, pass) = make { $0.delay = 0 }
-    f.lockWorks = false; s.start(); check(s.message != nil && s.phase == .running, "reports a failed lock and stays awake")
+    s.start(); f.power = (20, true); pass(2)
+    check(f.log == ["awake", "lock", "release"], "battery cutoff cancels pending display off")
+    for delay in [0, 5] {
+        (s, f, pass) = make { $0.delay = delay; $0.duration = 1; $0.sleepWhenDone = true }
+        var warnings = 0
+        s.onLockFailure = { warnings += 1 }
+        f.lockWorks = false
+        s.start(); pass(Double(delay)); pass(61)
+        check(s.message != nil && warnings == 1 && s.phase == .idle, "reports lock failure after \(delay)s")
+        check(f.log == ["awake", "lock", "release"], "lock failure cancels display off and sleep")
+    }
     (s, f, pass) = make { $0.delay = 5; $0.sleepWhenDone = true }
     s.start(); s.unlocked(); check(s.phase == .starting, "an unlock during the countdown is ignored")
     pass(5); s.unlocked(); check(s.phase == .idle && f.log.last == "release" && !f.log.contains("sleep"), "unlocking stops it without sleeping the Mac")
@@ -52,6 +69,8 @@ import Foundation
     check(again.options.duration == 240 && !again.options.lock, "options are remembered")
     UserDefaults().removePersistentDomain(forName: suite)
     print(failed == 0 ? "all passed" : "\(failed) failed")
+
+    if failed > 0 { exit(EXIT_FAILURE) }
 
     let mac = MacSystem()
     print("real keep-awake accepted:", mac.keepAwake(), "| lock function found:", MacSystem.lockFunction != nil, "| battery:", mac.battery().map { "\($0.percent)% onBattery=\($0.onBattery)" } ?? "unknown")

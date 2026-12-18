@@ -113,6 +113,13 @@ final class Session {
     /// Why the last session ended or what went wrong.
     private(set) var message: String?
 
+    var onLockFailure: (() -> Void)?
+
+    static func menuBarTime(_ seconds: Int) -> String {
+        let minutes = (seconds + 59) / 60
+        return String(format: " %d:%02d", minutes / 60, minutes % 60)
+    }
+
     private let system: System
     private let defaults: UserDefaults
     private let now: () -> Date
@@ -170,13 +177,19 @@ final class Session {
 
     func tick() {
         guard phase != .idle else { return }
+        if let percent = batteryTooLow {
+            stop("Stopped at \(percent)% battery")
+            return
+        }
         let time = now()
         if phase == .starting {
             countdown = max(0, Int(startAt.timeIntervalSince(time).rounded(.up)))
             if time >= startAt {
                 phase = .running
                 if options.lock && !system.lockScreen() {
-                    message = "Couldn’t lock the screen. Press Control-Command-Q."
+                    stop("Couldn’t lock the screen. Press Control-Command-Q.")
+                    onLockFailure?()
+                    return
                 }
                 // A short gap, so the lock screen is up before the display goes dark.
                 if options.displayOff { displayOffAt = time.addingTimeInterval(options.lock ? 2 : 0) }
@@ -188,8 +201,6 @@ final class Session {
             let sleep = options.sleepWhenDone
             stop("Finished")
             if sleep { system.sleepNow() }
-        } else if let percent = batteryTooLow {
-            stop("Stopped at \(percent)% battery")
         }
     }
 }
