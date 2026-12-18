@@ -8,7 +8,7 @@ import SwiftUI
     func lockScreen() -> Bool { true }
     let screenLocked = true
     func perform(_ action: PowerAction, completion: @escaping PowerCompletion) { completion(true) }
-    func battery() -> (percent: Int, onBattery: Bool)? { nil }
+    func battery() -> BatteryReading { .noBattery }
 }
 
 @MainActor func bitmap(_ width: Int, _ height: Int, _ draw: () -> Void) -> NSBitmapImageRep {

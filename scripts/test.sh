@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p .build
-swiftc -swift-version 6 -target arm64-apple-macos26.0 Sources/Session.swift Sources/Panel.swift test/main.swift -o .build/tests
+swiftc -swift-version 6 -target arm64-apple-macos26.0 Sources/Session.swift Sources/Panel.swift Sources/CatIcon.swift test/Matrix.swift test/main.swift -o .build/tests
 .build/tests
 if .build/tests --simulate-failure > /dev/null; then
     echo "FAIL test runner returned success for a failed check" >&2

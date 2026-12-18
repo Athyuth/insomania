@@ -20,12 +20,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         // Delivered immediately: a menu bar app is rarely the active one, and macOS would otherwise hold it back.
         DistributedNotificationCenter.default().addObserver(
-            self, selector: #selector(screenUnlocked), name: Notification.Name("com.apple.screenIsUnlocked"),
+            self, selector: #selector(screenUnlocked(_:)), name: Notification.Name("com.apple.screenIsUnlocked"),
             object: nil, suspensionBehavior: .deliverImmediately)
+        let workspace = NSWorkspace.shared.notificationCenter
+        workspace.addObserver(self, selector: #selector(willSleep(_:)), name: NSWorkspace.willSleepNotification, object: nil)
+        workspace.addObserver(self, selector: #selector(didWake(_:)), name: NSWorkspace.didWakeNotification, object: nil)
         follow()
     }
 
-    @objc private func screenUnlocked() { session.unlocked() }
+    @objc private func willSleep(_ note: Notification) { session.willSleep() }
+    @objc private func didWake(_ note: Notification) { session.didWake() }
+    @objc private func screenUnlocked(_ note: Notification) { session.unlocked() }
 
     func applicationWillTerminate(_ notification: Notification) { session.stop() }
 

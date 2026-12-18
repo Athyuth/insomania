@@ -104,7 +104,7 @@ final class LoginItem {
         refresh()
     }
 
-    private func refresh() {
+    func refresh() {
         let state = status()
         isOn = state == .enabled
         message = state == .requiresApproval ? "Allow Insomania in System Settings → General → Login Items." : nil
@@ -146,11 +146,11 @@ struct Panel: View {
 
             HStack(spacing: 4) {
                 ValueMenu(name: "Start after", symbol: "timer", value: $session.options.delay,
-                          choices: [0, 5, 10, 30, 60, 300], label: Self.delayName, hint: hint)
+                          choices: Options.delays, label: Self.delayName, hint: hint)
                 ValueMenu(name: "Run for", symbol: "hourglass", value: $session.options.duration,
-                          choices: [30, 60, 120, 240, 360, 480, 600, 720, 1440, 0], label: Self.durationName, hint: hint)
+                          choices: Options.durations, label: Self.durationName, hint: hint)
                 ValueMenu(name: "Battery limit", symbol: "battery.25percent", value: $session.options.batteryFloor,
-                          choices: [0, 10, 20, 30, 50], label: { $0 == 0 ? "Off" : "\($0)%" }, hint: hint)
+                          choices: Options.floors, label: { $0 == 0 ? "Off" : "\($0)%" }, hint: hint)
             }
             .disabled(active)
 
@@ -158,7 +158,11 @@ struct Panel: View {
                 IconToggle(name: "Lock the Mac", symbol: "lock.fill", isOn: $session.options.lock, hint: hint)
                 IconToggle(name: "Display off", symbol: "display", isOn: $session.options.displayOff, hint: hint)
                 IconToggle(name: "Stop on unlock", symbol: "lock.open.fill", isOn: $session.options.stopOnUnlock, hint: hint)
-                IconToggle(name: "Sleep when done", symbol: "powersleep", isOn: $session.options.sleepWhenDone, hint: hint)
+                IconToggle(name: "Sleep when done", symbol: "powersleep", isOn: Binding(
+                    get: { session.options.canSleepWhenDone && session.options.sleepWhenDone },
+                    set: { session.options.sleepWhenDone = $0 }
+                ), hint: hint)
+                .disabled(!session.options.canSleepWhenDone)
             }
             .disabled(active)
 
@@ -195,13 +199,16 @@ struct Panel: View {
         .padding(14)
         .frame(width: 260)
         .focusEffectDisabled()
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            login.refresh()
+        }
     }
 
     private var bigClock: String {
         switch session.phase {
         case .idle: session.options.duration == 0 ? "∞" : Self.clock(session.options.duration * 60)
         case .starting: "\(session.countdown)"
-        case .running: session.remaining.map(Self.clock) ?? "∞"
+        case .verifyingLock, .running: session.remaining.map(Self.clock) ?? "∞"
         }
     }
 

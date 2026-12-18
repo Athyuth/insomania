@@ -65,21 +65,25 @@ ditto .build/Insomania.app /Applications/Insomania.app
 open /Applications/Insomania.app
 ```
 
+The build links `.build/Insomania.app` to a signed bundle in your Mac’s temporary folder to avoid sync metadata. The `ditto` command above installs an independent copy that survives temporary file cleanup.
+
 ## 🔍 Under the fur
 
-- Stays awake with the same IOKit power assertions `caffeinate` uses. If the app quits or crashes, macOS drops them.
+- Prevents idle system sleep with the IOKit assertion used by `caffeinate -i`. If the app quits or crashes, macOS drops them.
 - Turns the display off with `pmset displaysleepnow`.
 - No admin password, no `sudo`, no network, no tracking.
 
 ```bash
 ./scripts/test.sh          # session logic, with a pretend lock and display
+./scripts/test-build.sh    # verify a signed rebuild in a temporary folder
 ./scripts/screenshots.sh   # redraw the pictures above
 ```
 
 ## ⚠️ Cat warnings
 
 - **Keep the lid open.** Closing it puts the Mac to sleep, cat or no cat.
-- **Plug in the charger** for long nights.
+- **Plug in the charger** for long nights. With a battery limit enabled, Insomania stops if it can no longer read the internal battery. External UPS levels are ignored.
+- If the Mac sleeps during the countdown or lock check, Insomania cancels the pending start. Running sessions keep their original deadline. Insomania skips automatic sleep if the timer expires during sleep or within five seconds of waking.
 - Locking and unlock detection use **undocumented macOS features**, so a future update could break them.
 - The app is signed only for the Mac that builds it.
 

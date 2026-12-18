@@ -2,7 +2,14 @@ import AppKit
 
 /// The menu bar cat, lying down with half-closed eyes: outlined while idle, filled while a session runs.
 enum CatIcon {
-    static func menuBar(active: Bool) -> NSImage {
+    @MainActor private static let idleImage = draw(active: false)
+    @MainActor private static let activeImage = draw(active: true)
+
+    @MainActor static func menuBar(active: Bool) -> NSImage {
+        active ? activeImage : idleImage
+    }
+
+    private static func draw(active: Bool) -> NSImage {
         let image = NSImage(size: NSSize(width: 24, height: 16), flipped: false) { _ in
             NSColor.black.set()
             func paint(_ path: NSBezierPath) {
